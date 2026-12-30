@@ -221,6 +221,52 @@ async def test_piper_own_server(client: Any, settings: Any, tmp_path: Path) -> N
         server.server_close()
 
 
+async def test_other_people_see_only_what_is_shared(
+    client: Any, container: Any, settings: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from modules import identity
+    from modules.identity import deps
+
+    await _install(client, settings, tmp_path)
+    ident = (await client.post("/api/x/talker/conversations", json=_body())).json()["id"]
+    user = await client.post("/api/users", json={"username": "audytor", "roles": ["auditor"]})
+    assert user.status_code == 201, user.text
+    other = user.json()["id"]
+
+    async def as_other(s: Any, *_: Any) -> Any:
+        row = await s.get(identity.User, other)
+        principal = await identity.principal_for(s, row)
+        object.__setattr__(principal, "must_change_password", False)
+        return principal
+
+    async def login(on: bool) -> None:
+        monkeypatch.setattr(container.settings, "auth_enabled", on)
+
+    monkeypatch.setattr(deps.sessions, "authenticate", as_other)
+    await login(True)
+    assert (await client.get("/api/x/talker/conversations")).json()["total"] == 0
+    assert (await client.get(f"/api/x/talker/conversations/{ident}")).status_code == 404
+    for method, path, body in (
+        ("POST", "/api/x/talker/conversations", _body()),
+        ("PUT", f"/api/x/talker/conversations/{ident}", _body()),
+        ("POST", "/api/x/talker/preview", {"text": "test"}),
+        ("GET", "/api/x/talker/settings", None),
+        ("GET", "/api/x/talker/process-options", None),
+        ("POST", "/api/x/talker/components/supertonic", None),
+        ("POST", "/api/x/talker/piper/check", None),
+    ):
+        response = await client.request(method, path, json=body)
+        assert response.status_code == 403, (method, path, response.text)
+
+    await login(False)
+    shared = await client.put(f"/api/sharing/x.talker.conversation/{ident}/users", json={"user_ids": [other]})
+    assert shared.status_code == 200, shared.text
+    await login(True)
+    seen = (await client.get(f"/api/x/talker/conversations/{ident}")).json()
+    assert seen["name"] == "Umawianie wizyt" and seen["can_edit"] is False
+    assert (await client.delete(f"/api/x/talker/conversations/{ident}")).status_code == 403
+
+
 def test_addon_code_does_not_import_piper() -> None:
     sources = (Path(__file__).resolve().parents[1] / "python").rglob("*.py")
     text = "\n".join(p.read_text(encoding="utf-8") for p in sources)

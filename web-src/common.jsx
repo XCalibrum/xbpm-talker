@@ -29,6 +29,18 @@ export function useLoad(path) {
   return { data, setData, error, setError, load };
 }
 
+/** Widoczna nazwa nad kontrolką, która sama ma tylko etykietę dla czytników. */
+export function Captioned({ text, children }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-sm text-muted" aria-hidden>
+        {text}
+      </p>
+      {children}
+    </div>
+  );
+}
+
 /** Odsłuch: serwer zapisuje liczby słowami i oddaje nagranie. Gra przez Web Audio. */
 export function Preview({ text, voice, speed = 1, label }) {
   const t = useTexts();

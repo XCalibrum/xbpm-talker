@@ -4,7 +4,7 @@ import { api, humanMessage, ui } from "@xbpm/sdk";
 import { GripVertical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { HOME, Preview, Spoken, useLoad } from "./common";
+import { Captioned, HOME, Preview, Spoken, useLoad } from "./common";
 import { useTexts } from "./texts";
 
 const PROCESSES = { path: "/x/talker/process-options", toItem: (p) => ({ id: p.id, label: p.name, to: `/processes/${p.id}` }) };
@@ -67,7 +67,9 @@ function Fields({ value, onChange }) {
             </button>
             <div className="min-w-0 flex-1 space-y-3">
               <InputField label={t("field_name")} required maxLength={80} value={field.name} onChange={(name) => change(field.row, { name })} />
-              <ChoiceField label={t("field_type")} modal value={field.type} onChange={(type) => change(field.row, { type })} choices={TYPES.map((v) => ({ value: v, label: t(`type_${v}`) }))} />
+              <Captioned text={t("field_type")}>
+<ChoiceField label={t("field_type")} modal value={field.type} onChange={(type) => change(field.row, { type })} choices={TYPES.map((v) => ({ value: v, label: t(`type_${v}`) }))} />
+</Captioned>
               {field.type === "choice" && <ui.TextArea mono label={t("field_options")} rows={3} value={field.options_text} onChange={(options_text) => change(field.row, { options_text })} />}
               <InputField label={t("field_hint")} maxLength={300} value={field.hint} onChange={(hint) => change(field.row, { hint })} />
               <Switch label={t("field_required")} checked={field.required} onChange={(required) => change(field.row, { required })} />
@@ -184,15 +186,18 @@ export function ConversationEditor() {
 
       <Card title={t("voice_section")} collapseKey="talker.form.voice">
         <div className="space-y-4">
-          <Segmented
+          <Captioned text={t("mode")}>
+<Segmented
             label={t("mode")}
             value={value.mode || "default"}
             onChange={(m) => set({ mode: m === "default" ? "" : m })}
             options={[{ value: "default", label: `${t("by_settings")} (${t(options.mode)})` }, { value: "local", label: t("local") }, { value: "openai", label: t("openai") }]}
           />
+</Captioned>
           {mode === "local" ? (
             <>
-              <ChoiceField
+              <Captioned text={t("voice")}>
+<ChoiceField
                 label={t("voice")}
                 modal
                 value={value.voice || "default"}
@@ -202,6 +207,7 @@ export function ConversationEditor() {
                   ...options.voices.map((v) => ({ value: v.id, label: v.label, detail: v.ready ? undefined : t("not_installed") })),
                 ]}
               />
+</Captioned>
               <InputField label={t("speed")} type="number" min={0.7} max={1.4} step={0.05} value={String(value.speed)} onChange={(speed) => set({ speed })} />
               <Preview text={value.greeting.trim() || t("sample")} voice={value.voice} speed={Number(value.speed) || 1} label={t("listen_voice")} />
             </>
@@ -216,7 +222,9 @@ export function ConversationEditor() {
         <div className="space-y-4">
           <InputField label={t("page_title")} maxLength={120} value={value.page.title} onChange={(title) => page({ title })} />
           <TextArea label={t("page_intro")} rows={3} value={value.page.intro} onChange={(intro) => page({ intro })} />
-          <Segmented label={t("accent")} value={value.page.accent} onChange={(accent) => page({ accent })} options={options.accents.map((a) => ({ value: a, label: t(`accent_${a}`) }))} />
+          <Captioned text={t("accent")}>
+<Segmented label={t("accent")} value={value.page.accent} onChange={(accent) => page({ accent })} options={options.accents.map((a) => ({ value: a, label: t(`accent_${a}`) }))} />
+</Captioned>
         </div>
       </Card>
 

@@ -3,7 +3,7 @@
 import { api, humanMessage, t as hostText, ui } from "@xbpm/sdk";
 import { Download, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Preview } from "./common";
+import { Captioned, Preview } from "./common";
 import { useTexts } from "./texts";
 
 const RUNTIMES = ["claude-cli", "copilot-cli", "cursor-cli", "openai-compatible"];
@@ -133,20 +133,28 @@ export function Settings() {
   return (
     <div className="space-y-3">
       {error && <Alert>{error}</Alert>}
-      <Segmented label={t("mode_default")} value={value.mode} onChange={(mode) => set({ mode })} options={["local", "openai"].map((v) => ({ value: v, label: t(v) }))} />
+      <Captioned text={t("mode_default")}>
+<Segmented label={t("mode_default")} value={value.mode} onChange={(mode) => set({ mode })} options={["local", "openai"].map((v) => ({ value: v, label: t(v) }))} />
+</Captioned>
 
       <Card title={t("local_section")} info={t("offline_info").replace("{dir}", saved.data_dir)} collapseKey="talker.settings.local">
         <div className="space-y-4">
           {components(["supertonic", "parakeet"])}
-          <ChoiceField label={t("voice_default")} modal value={value.voice} onChange={(voice) => set({ voice })} choices={saved.voices.map((v) => ({ value: v.id, label: v.label }))} />
+          <Captioned text={t("voice_default")}>
+<ChoiceField label={t("voice_default")} modal value={value.voice} onChange={(voice) => set({ voice })} choices={saved.voices.map((v) => ({ value: v.id, label: v.label }))} />
+</Captioned>
           <Preview text={t("sample")} voice={value.voice} label={t("listen_voice")} />
-          <Segmented label={t("hour_style")} value={value.hour_style} onChange={(hour_style) => set({ hour_style })} options={["oficjalnie", "potocznie"].map((v) => ({ value: v, label: t(`hours_${v}`) }))} />
+          <Captioned text={t("hour_style")}>
+<Segmented label={t("hour_style")} value={value.hour_style} onChange={(hour_style) => set({ hour_style })} options={["oficjalnie", "potocznie"].map((v) => ({ value: v, label: t(`hours_${v}`) }))} />
+</Captioned>
         </div>
       </Card>
 
       <Card title="Piper" info={t("piper_info")} collapseKey="talker.settings.piper">
         <div className="space-y-4">
-          <Segmented label={t("piper_source")} value={piper.source} onChange={(source) => set({ piper: { ...piper, source } })} options={["install", "server"].map((v) => ({ value: v, label: t(`piper_${v}`) }))} />
+          <Captioned text={t("piper_source")}>
+<Segmented label={t("piper_source")} value={piper.source} onChange={(source) => set({ piper: { ...piper, source } })} options={["install", "server"].map((v) => ({ value: v, label: t(`piper_${v}`) }))} />
+</Captioned>
           {piper.source === "install" ? components(["piper"]) : <InputField label={t("piper_url")} type="url" placeholder="http://serwer:5000" value={piper.url} onChange={(url) => set({ piper: { ...piper, url } })} />}
           <Button onClick={checkPiper} disabled={dirty || busy === "check"}>
             {t("piper_check")}
@@ -180,12 +188,14 @@ export function Settings() {
 
       <Card title={t("director")} info={t("director_info")} collapseKey="talker.settings.director">
         <div className="space-y-4">
-          <Segmented
+          <Captioned text={t("runtime")}>
+<Segmented
             label={t("runtime")}
             value={director.runtime || "system"}
             onChange={(runtime) => set({ director: { runtime: runtime === "system" ? "" : runtime, model: "" } })}
             options={[{ value: "system", label: t("system_model") }, ...RUNTIMES.map((r) => ({ value: r, label: hostText(`agent.runtime.${r}`) }))]}
           />
+</Captioned>
           {director.runtime && <ModelField label={t("model")} runtime={director.runtime} value={director.model || null} onChange={(model) => set({ director: { ...director, model: model ?? "" } })} />}
         </div>
       </Card>

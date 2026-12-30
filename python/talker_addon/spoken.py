@@ -310,7 +310,7 @@ def _year(year: int, case: str) -> str:
 
 
 def _date_case(previous: str) -> str:
-    if previous in ("jest", "to", "data", "termin", "dziś", "dzisiaj", "jutro", "wypada"):
+    if previous in ("jest", "to", "data", "dziś", "dzisiaj", "jutro", "wypada"):
         return "nom"
     if previous in ("przed", "między", "pomiędzy", "po"):
         return "ins"
@@ -320,7 +320,8 @@ def _date_case(previous: str) -> str:
 def _date(m: re.Match[str], day: int, month: int, year: int | None) -> str:
     text = m.string
     previous = _before(text, m.start())
-    if not previous and text[: m.start()].rstrip().endswith(":"):
+    # „Termin: 30.12” to mianownik, ale „mamy wolny termin 30.12” to dopełniacz
+    if previous in ("", "termin") and text[: m.start()].rstrip().endswith(":"):
         previous = "data"
     words = f"{ordinal(day, _date_case(previous), 'm')} {MONTHS[month - 1]}"
     if year is not None:

@@ -38,6 +38,7 @@ SENTENCES = [
     ("Pon.-pt. 9-17.", "od poniedziałku do piątku od dziewiątej do siedemnastej."),
     # daty i lata
     ("Wizyta 30.12 o 9:30.", "Wizyta trzydziestego grudnia o dziewiątej trzydzieści."),
+    ("Mamy wolny termin 5 stycznia.", "Mamy wolny termin piątego stycznia."),
     ("Umówmy się na 5.01.", "Umówmy się na piątego stycznia."),
     ("Termin: 30.12.2026.", "Termin: trzydziesty grudnia dwa tysiące dwudziestego szóstego roku."),
     ("Zapraszamy 2026-01-05", "Zapraszamy piątego stycznia dwa tysiące dwudziestego szóstego roku"),

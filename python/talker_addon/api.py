@@ -35,7 +35,7 @@ class PreviewIn(SpokenIn):
 def voice_label(voice: str) -> str:
     kind, name = voice.split(":", 1)
     if kind == "supertonic":
-        return f"Supertonic {int(name) + 1:02d}"
+        return f"Supertonic {int(name):02d}"  # jak pliki próbek: supertonic-07
     return f"Piper {name.split('-')[1]}"
 
 
@@ -193,7 +193,10 @@ def create_router(host: Any) -> APIRouter:
         return {"text": spoken(body.text, settings().hour_style)}
 
     @router.post("/preview")
-    async def preview(body: PreviewIn, _: Any = author) -> dict[str, str]:
+    async def preview(body: PreviewIn, actor: Any = user) -> dict[str, str]:
+        # synteza obciąża serwer: tylko dla autorów rozmów i osób od ustawień
+        if not (actor.can("process.manage") or actor.can("settings.manage")):
+            raise host.error("Odsłuch jest dla autorów rozmów.", 403)
         current = settings()
         read, audio = await speech.say(
             body.text,

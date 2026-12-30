@@ -8,5 +8,5 @@
     "pl": "Rozmowy głosowe z agentem: ustalasz, czego agent ma się dowiedzieć i jakim głosem mówi. Głos może powstawać na serwerze XBPM.",
     "en": "Voice conversations with an agent: decide what it should find out and which voice it speaks with. Speech can be generated on the XBPM server."
   },
-  "menu": { "label": "Talker", "after": "/config/mcp", "permission": "process.manage", "icon": "talk" }
+  "menu": { "label": "Talker", "after": "/config/mcp", "nested": false, "permission": "process.manage", "icon": "talk" }
 }
