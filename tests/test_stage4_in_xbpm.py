@@ -119,11 +119,11 @@ async def test_language_from_the_browser(client: Any, settings: Any, tmp_path: P
     assert (await client.get(base, headers={"Accept-Language": "de"})).json()["language"] == "pl"
 
     started = await start(client, base, headers=english)
-    # powitanie autora jest po polsku, więc po angielsku idzie wbudowane
-    assert started["reply"]["sentences"][0] == "Hello."
+    # powitanie autora bez tłumaczenia zostaje, czytane w jego języku
+    assert started["reply"]["sentences"][0].startswith("Dzień dobry")
     session = started["session"]
     await client.post(f"{base}/speak", json={"session": session, "turn": 0, "index": 0})
-    assert fake.said[-1][1] == "en"
+    assert fake.said[-1][1] == "pl"
     fake.heard, fake.answers = ["Hi."], [{"say": "Your name, please?", "fields": {}}]
     # nagłówek przy dalszych żądaniach nie zmienia języka rozpoczętej rozmowy
     await turn(client, base, session)

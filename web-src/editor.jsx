@@ -23,7 +23,23 @@ const withLines = (p) => ({ id: p.id, use: p.use ?? "", say_text: (p.say ?? []).
 let rows = 0;
 const withRow = (field) => ({ ...field, row: ++rows, options_text: (field.options ?? []).join("\n") });
 
-function Fields({ value, onChange }) {
+/** Opcje zapisane już w rozmowie: przy każdej ikona tłumaczeń, jak w polach wyboru formularzy. */
+function Options({ field, keys, translate, from }) {
+  const options = field.options_text.split("\n").map((o) => o.trim()).filter((o) => keys[o]);
+  if (!options.length) return null;
+  return (
+    <ul className="space-y-1">
+      {options.map((option) => (
+        <li key={option} className="flex items-center gap-1 text-sm">
+          <span className="min-w-0 break-words">{option}</span>
+          <ui.FieldTranslations fieldRef={translate(`f:${field.key}:o:${keys[option]}`)} label={option} value={option} original={from} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Fields({ value, onChange, translate, from, optionKeys }) {
   const t = useTexts();
   const { Button, ChoiceField, InputField, Switch } = ui;
   const [dragged, setDragged] = useState(null);
@@ -70,12 +86,13 @@ function Fields({ value, onChange }) {
               <GripVertical size={16} aria-hidden />
             </button>
             <div className="min-w-0 flex-1 space-y-3">
-              <InputField label={t("field_name")} required maxLength={80} value={field.name} onChange={(name) => change(field.row, { name })} />
+              <InputField label={t("field_name")} required maxLength={80} translateRef={field.key ? translate(`f:${field.key}:name`) : undefined} translateFrom={from} value={field.name} onChange={(name) => change(field.row, { name })} />
               <Captioned text={t("field_type")}>
 <ChoiceField label={t("field_type")} modal value={field.type} onChange={(type) => change(field.row, { type })} choices={TYPES.map((v) => ({ value: v, label: t(`type_${v}`) }))} />
 </Captioned>
               {field.type === "choice" && <ui.TextArea mono label={t("field_options")} rows={3} value={field.options_text} onChange={(options_text) => change(field.row, { options_text })} />}
-              <InputField label={t("field_hint")} maxLength={300} value={field.hint} onChange={(hint) => change(field.row, { hint })} />
+              {field.type === "choice" && field.key && translate("") && <Options field={field} keys={optionKeys[field.key] ?? {}} translate={translate} from={from} />}
+              <InputField label={t("field_hint")} maxLength={300} translateRef={field.key ? translate(`f:${field.key}:hint`) : undefined} translateFrom={from} value={field.hint} onChange={(hint) => change(field.row, { hint })} />
               <Switch label={t("field_required")} checked={field.required} onChange={(required) => change(field.row, { required })} />
             </div>
             <Button variant="ghost" className="self-start" aria-label={`${t("delete")}: ${field.name || t("field_new")}`} onClick={() => onChange(value.filter((f) => f.row !== field.row))}>
@@ -123,6 +140,7 @@ export function ConversationEditor() {
           fields: c.fields.map(withRow),
           processes: c.processes.map(withLines),
           can_edit: c.can_edit,
+          option_keys: c.option_keys ?? {},
           has_link: c.has_link,
           link_in_mail: c.link_in_mail,
           problems: c.problems ?? [],
@@ -147,7 +165,7 @@ export function ConversationEditor() {
     setBusy(true);
     setError(null);
     try {
-      const { can_edit: _can, has_link: _link, link_in_mail: _mail, problems: _problems, ...rest } = value;
+      const { can_edit: _can, option_keys: _keys, has_link: _link, link_in_mail: _mail, problems: _problems, ...rest } = value;
       const made = await api(conversationId ? `/x/talker/conversations/${conversationId}` : "/x/talker/conversations", { method: conversationId ? "PUT" : "POST", body: body(rest) });
       if (guests !== true) return navigate(HOME, { replace: true });
       navigate(`${HOME}/${made.id}`, { replace: true });
@@ -158,6 +176,10 @@ export function ConversationEditor() {
       setBusy(false);
     }
   };
+
+  // teksty w innych językach jak w formularzach: ikona przy polu, dopiero po dodaniu rozmowy
+  const translate = (key) => (conversationId && options.translations ? `x.talker:${conversationId}:${key}` : undefined);
+  const from = value.language;
 
   // ktoś, komu rozmowę tylko udostępniono
   if (value.can_edit === false)
@@ -184,23 +206,23 @@ export function ConversationEditor() {
       errors={error ? [error] : []}
       onSubmit={() => save()}
     >
-      <InputField label={t("name")} required maxLength={100} value={value.name} onChange={(name) => set({ name })} />
+      <InputField translateRef={translate("name")} translateFrom={from} label={t("name")} required maxLength={100} value={value.name} onChange={(name) => set({ name })} />
 
       <Card title={t("talk")} collapseKey="talker.form.talk">
         <div className="space-y-4">
           <Captioned text={t("language")}>
             <Segmented label={t("language")} value={value.language} onChange={language} options={["pl", "en"].map((v) => ({ value: v, label: t(`language_${v}`) }))} />
           </Captioned>
-          <TextArea label={t("goal")} rows={4} value={value.goal} onChange={(goal) => set({ goal })} />
-          <TextArea label={t("forbidden")} rows={3} info={t("forbidden_info")} value={value.forbidden} onChange={(forbidden) => set({ forbidden })} />
-          <TextArea label={t("greeting")} rows={2} value={value.greeting} onChange={(greeting) => set({ greeting })} />
+          <TextArea translateRef={translate("goal")} translateFrom={from} label={t("goal")} rows={4} value={value.goal} onChange={(goal) => set({ goal })} />
+          <TextArea translateRef={translate("forbidden")} translateFrom={from} label={t("forbidden")} rows={3} info={t("forbidden_info")} value={value.forbidden} onChange={(forbidden) => set({ forbidden })} />
+          <TextArea translateRef={translate("greeting")} translateFrom={from} label={t("greeting")} rows={2} value={value.greeting} onChange={(greeting) => set({ greeting })} />
           <Spoken text={value.greeting} language={value.language} />
           <Preview text={value.greeting} voice={value.voice || usual?.id} language={value.language} speed={Number(value.speed) || 1} label={t("listen_greeting")} />
         </div>
       </Card>
 
       <Card title={t("fields")} collapseKey="talker.form.fields">
-        <Fields value={value.fields} onChange={(fields) => set({ fields })} />
+        <Fields value={value.fields} translate={translate} from={from} optionKeys={value.option_keys ?? {}} onChange={(fields) => set({ fields })} />
       </Card>
 
       <Card title={t("voice_section")} collapseKey="talker.form.voice">
@@ -219,14 +241,14 @@ export function ConversationEditor() {
           </Captioned>
           <InputField label={t("speed")} type="number" min={0.7} max={1.4} step={0.05} value={String(value.speed)} onChange={(speed) => set({ speed })} />
           <Preview text={value.greeting.trim() || sample} voice={value.voice || usual?.id} language={value.language} speed={Number(value.speed) || 1} label={t("listen_voice")} />
-          <TextArea label={t("style")} rows={3} value={value.style} onChange={(style) => set({ style })} />
+          <TextArea translateRef={translate("style")} translateFrom={from} label={t("style")} rows={3} value={value.style} onChange={(style) => set({ style })} />
         </div>
       </Card>
 
       <Card title={t("page")} collapseKey="talker.form.page">
         <div className="space-y-4">
-          <InputField label={t("page_title")} maxLength={120} value={value.page.title} onChange={(title) => page({ title })} />
-          <TextArea label={t("page_intro")} rows={3} value={value.page.intro} onChange={(intro) => page({ intro })} />
+          <InputField translateRef={translate("title")} translateFrom={from} label={t("page_title")} maxLength={120} value={value.page.title} onChange={(title) => page({ title })} />
+          <TextArea translateRef={translate("intro")} translateFrom={from} label={t("page_intro")} rows={3} value={value.page.intro} onChange={(intro) => page({ intro })} />
           <Captioned text={t("accent")}>
 <Segmented label={t("accent")} value={value.page.accent} onChange={(accent) => page({ accent })} options={options.accents.map((a) => ({ value: a, label: t(`accent_${a}`) }))} />
 </Captioned>
@@ -238,7 +260,7 @@ export function ConversationEditor() {
       </Card>
 
       <Card title={t("processes")} info={t("processes_info")} collapseKey="talker.form.processes">
-        <Processes value={value} onChange={set} />
+        <Processes value={value} onChange={set} translate={translate} from={from} />
       </Card>
 
       <Card title={t("limits")} info={t("limits_info")} collapseKey="talker.form.limits">

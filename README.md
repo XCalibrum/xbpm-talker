@@ -17,6 +17,10 @@ Add-on for XBPM: voice conversations with an agent. Work in progress.
 - Server side limits: conversation length, conversations at once, starts per address, minutes per day.
 - Everything the agent reads aloud is written out in words (Polish with inflection, or English): numbers, dates,
   hours, amounts and identifiers. Fields and captions keep digits.
+- The author's texts (title, description, greeting, goal, forbidden things, style, field names and hints, options,
+  fallback message) have language versions as in XBPM forms: a translation icon next to the field, after the
+  conversation is added. The guest gets the version in their language, otherwise the author's text. Collected data and
+  process values do not depend on the language. Needs XBPM with the `addons` module 0.12.0.
 
 Not there yet: processes during and after the conversation, the full safeguards and the conversation log.
 

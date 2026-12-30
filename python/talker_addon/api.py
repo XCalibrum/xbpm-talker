@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from talker_addon.languages import option_key, texts
 from talker_addon.model import ACCENTS, ConversationIn, Settings
 from talker_addon.speech import PIPER_VOICES, SUPERTONIC_VOICES, VOICES, Speech
 from talker_addon.spoken import spoken
@@ -85,7 +86,8 @@ def create_router(host: Any) -> APIRouter:
             if can_edit
             else {}
         )
-        return {**row, **link, "can_edit": can_edit}
+        options = {f["key"]: {o: option_key(o) for o in f["options"]} for f in row["fields"] if f["options"]}
+        return {**row, **link, "can_edit": can_edit, "option_keys": options}
 
     async def checked_processes(
         s: AsyncSession, actor: Any, owner_id: str, body: ConversationIn, before: dict[str, Any] | None
@@ -158,6 +160,9 @@ def create_router(host: Any) -> APIRouter:
         row = edit(actor, ident)
         data = await data_of(s, actor, row["owner_id"], body, row)
         store.save(ident, data)
+        if hasattr(host, "forget_field_values"):  # tłumaczenia usuniętych pól, opcji i procesów
+            for gone in texts(row).keys() - texts(data).keys():
+                await host.forget_field_values(s, ident, gone)
         if data["access"] != "guest":
             store.forget_sealed_link(ident)
         host.record_audit(
@@ -176,6 +181,8 @@ def create_router(host: Any) -> APIRouter:
         host.record_audit(s, "conversation_delete", ident, {"name": row["name"]}, actor_id=actor.user_id)
         if hasattr(host, "guest_forget"):
             await host.guest_forget(s, ident)
+        if hasattr(host, "forget_field_values"):
+            await host.forget_field_values(s, ident)
         await s.commit()
         store.delete(ident)
 
@@ -233,6 +240,7 @@ def create_router(host: Any) -> APIRouter:
         return {
             "mode": current.mode,
             "guests": hasattr(host, "guest_visitor"),
+            "translations": hasattr(host, "field_values"),
             "voice": current.voice,
             "limits": current.limits.model_dump(),
             "accents": list(ACCENTS),
@@ -370,6 +378,12 @@ def create_router(host: Any) -> APIRouter:
             "external": bool(row.get("external")),
         }
 
+    async def field_owners(_s: AsyncSession, ident: str) -> str | None:
+        """Kto może czytać i zapisywać teksty rozmowy w innych językach (właściciel albo administrator)."""
+        row = store.conversation(ident)
+        return row["owner_id"] if row else None
+
+    router.field_owners = field_owners  # type: ignore[attr-defined]
     router.public_external = public_external  # type: ignore[attr-defined]
     router.guest_subjects = guest_subjects  # type: ignore[attr-defined]
     router.share_kinds = {  # type: ignore[attr-defined]

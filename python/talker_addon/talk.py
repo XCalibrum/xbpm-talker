@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from talker_addon import director, guard
+from talker_addon import director, guard, languages
 from talker_addon import lookup as lookups
 from talker_addon.model import Settings
 from talker_addon.sentences import sentences
@@ -103,6 +103,12 @@ class Talk:
             return conversation["language"]
         return found
 
+    async def localized(self, conversation: dict[str, Any], language: str) -> dict[str, Any]:
+        """Rozmowa z tekstami autora w języku gościa. W języku rozmowy zostają teksty autora."""
+        if language == conversation["language"] or not hasattr(self.host, "field_values"):
+            return conversation
+        return languages.localized(conversation, await self.host.field_values(conversation["id"], language))
+
     def limits(self, conversation: dict[str, Any]) -> dict[str, int]:
         own = conversation.get("limits") or {}
         return {k: own.get(k) or v for k, v in self.settings().limits.model_dump().items()}
@@ -145,9 +151,10 @@ class Talk:
 
     # ------------------------------------------------------------ strona
 
-    def info(self, conversation: dict[str, Any]) -> dict[str, Any]:
+    async def info(self, conversation: dict[str, Any]) -> dict[str, Any]:
         """Tylko to, co gość ma zobaczyć: bez celu, zakazów, stylu, wskazówek i procesów."""
         language = conversation.get("guest_language") or conversation["language"]
+        conversation = await self.localized(conversation, language)
         page = conversation["page"]
         if conversation.get("locked"):
             if conversation["access"] != "guest":  # niezalogowany przy rozmowie dla zalogowanych
@@ -169,7 +176,10 @@ class Talk:
             "title": page["title"] or conversation["name"],
             "intro": page["intro"],
             "accent": page["accent"],
-            "fields": [{k: f[k] for k in ("key", "name", "type", "required")} for f in conversation["fields"]],
+            "fields": [
+                {k: f[k] for k in ("key", "name", "type", "required", "labels") if k in f}
+                for f in conversation["fields"]
+            ],
             "max_seconds": limits["max_minutes"] * 60,
             "keep_days": limits["keep_days"],
             "available": not self.problems(conversation),
@@ -184,10 +194,18 @@ class Talk:
             "ended": state.get("reason", ""),
         }
 
-    def say(self, state: dict[str, Any], text: str) -> int:
+    def say(self, state: dict[str, Any], text: str, language: str = "") -> int:
+        """``language``: gdy tekst jest w innym języku niż rozmowa (autora bez tłumaczenia), głos czyta go w nim."""
         parts = sentences(text)
-        state["transcript"].append({"who": "agent", "text": " ".join(parts), "sentences": parts})
+        turn = {"who": "agent", "text": " ".join(parts), "sentences": parts}
+        if language and language != state.get("language"):
+            turn["language"] = language
+        state["transcript"].append(turn)
         return len(state["transcript"]) - 1
+
+    def written_in(self, conversation: dict[str, Any], key: str, language: str) -> str:
+        """Język tekstu autora: rozmowy gościa, gdy ma tłumaczenie, inaczej języka autora."""
+        return language if key in conversation.get("translated", ()) else conversation["language"]
 
     def screened(self, conversation: dict[str, Any], state: dict[str, Any], text: str) -> tuple[str, bool]:
         """Strażnik zdań modelu, zanim trafią na stronę i do syntezy. Oddaje tekst i czy coś usunął."""
@@ -213,7 +231,8 @@ class Talk:
         key = secrets.token_urlsafe(32)
         language = conversation.get("guest_language") or conversation["language"]
         visitor = conversation.get("visitor")
-        greeting = conversation["greeting"].strip() if language == conversation["language"] else ""
+        conversation = await self.localized(conversation, language)
+        greeting = conversation["greeting"].strip()
         state: dict[str, Any] = {
             "transcript": [],
             "values": {},
@@ -226,7 +245,11 @@ class Talk:
             "warned": 0,
             "lookups": [],
         }
-        turn = self.say(state, greeting or director.phrase(language, "greeting"))
+        turn = self.say(
+            state,
+            greeting or director.phrase(language, "greeting"),
+            self.written_in(conversation, "greeting", language) if greeting else "",
+        )
         refused = self.store.start_session(
             key,
             conversation["id"],
@@ -301,11 +324,12 @@ class Talk:
             "deadline": time.time() + conversation["lookup_timeout"],
         }
 
-    def fallback(self, conversation: dict[str, Any], language: str) -> str:
+    def fallback(self, conversation: dict[str, Any], language: str) -> tuple[str, str]:
+        """Komunikat zastępczy i język, w którym jest napisany."""
         own = conversation.get("lookup_fallback", "").strip()
-        if own and language == conversation["language"]:
-            return own
-        return director.phrase(language, "no_data")
+        if own:
+            return own, self.written_in(conversation, "fallback", language)
+        return director.phrase(language, "no_data"), language
 
     async def resolve(self, conversation: dict[str, Any], key: str, pending: dict[str, Any]) -> dict[str, Any] | None:
         """Sprawdza uruchomiony proces. Gdy agent ma coś powiedzieć bez pytania modelu, oddaje gotową odpowiedź."""
@@ -340,8 +364,9 @@ class Talk:
                 return None
             data["asked"] = data["seq"]
             language = data["language"]
-            text = director.phrase(language, direct) if direct == "handoff" else self.fallback(conversation, language)
-            return self.say(data, text)
+            if direct == "handoff":
+                return self.say(data, director.phrase(language, direct))
+            return self.say(data, *self.fallback(conversation, language))
 
         state, turn = self.update(key, done)
         if turn is None:
@@ -352,7 +377,8 @@ class Talk:
         state = self.state(conversation, body.session, ended_ok=True)
         language = state.get("language") or conversation["language"]
         try:
-            sentence = state["transcript"][body.turn]["sentences"][body.index]
+            turn = state["transcript"][body.turn]
+            sentence = turn["sentences"][body.index]
         except (IndexError, KeyError):
             raise self.fail("Nie ma takiego zdania.", 404) from None
 
@@ -365,6 +391,10 @@ class Talk:
             raise self.fail("Zbyt wiele powtórzeń.", 429)
         settings = self.settings()
         voice, speed = self.voice(conversation, language), conversation["speed"]
+        # tekst autora bez tłumaczenia czytamy tym samym głosem, ale w jego języku
+        language = turn.get("language") or language
+        if language != "pl" and voice.startswith("piper:"):
+            voice = DEFAULT_VOICE
         cached = (voice, str(speed), settings.hour_style, language, sentence)
         if (audio := self._audio.get(cached)) is None:
             _, audio = await self.speech.say(
@@ -416,11 +446,16 @@ class Talk:
     async def reply(self, conversation: dict[str, Any], key: str, ip: str = "") -> dict[str, Any]:
         state = self.state(conversation, key)
         if state.get("pending"):
-            direct = await self.resolve(conversation, key, state["pending"])
+            direct = await self.resolve(
+                await self.localized(conversation, state.get("language") or conversation["language"]),
+                key,
+                state["pending"],
+            )
             if direct:
                 return direct
             state = self.state(conversation, key)
         language = state.get("language") or conversation["language"]
+        conversation = await self.localized(conversation, language)
         transcript = state["transcript"]
         pending = state.get("pending")
         out_of_time = time.time() - state["started"] >= self.limits(conversation)["max_minutes"] * 60
@@ -476,9 +511,10 @@ class Talk:
                 started = await self.start_lookup(conversation, sources, answer["lookup"], ip)
 
         guarded = False
+        spoken = language
 
         def add(data: dict[str, Any]) -> int | None:
-            nonlocal guarded
+            nonlocal guarded, spoken
             if started:
                 # także przy nieaktualnej odpowiedzi: proces już działa i jego wynik się przyda
                 data["pending"] = started
@@ -512,8 +548,8 @@ class Talk:
                     data["confirm"], data["confirm_seq"] = dict(values), data["seq"]
                     text = director.summary(conversation, language, values)
             elif answer["lookup"] and not pending and not started:
-                text = self.fallback(conversation, language)
-            return self.say(data, text)
+                text, spoken = self.fallback(conversation, language)
+            return self.say(data, text, spoken)
 
         state, turn = self.update(key, add)
         checking = bool(state.get("pending")) and not state.get("reason")
@@ -542,7 +578,7 @@ def _routes(router: APIRouter, talk: Talk, prefix: str, conversation_of: Callabl
 
     @router.get(prefix or "")
     async def info(conversation: dict[str, Any] = found) -> dict[str, Any]:
-        return talk.info(conversation)
+        return await talk.info(conversation)
 
     @router.post(f"{prefix}/start")
     async def start(body: StartIn, request: Request, conversation: dict[str, Any] = found) -> dict[str, Any]:

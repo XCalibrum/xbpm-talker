@@ -13,6 +13,9 @@ Dodatek do XBPM: rozmowy głosowe z agentem. W budowie.
   przerwania agentowi, koniec w każdej chwili. Dostęp: bez logowania, tylko zalogowani albo gość z kodem (goście
   XBPM), na życzenie także z zewnątrz przez most XBPM.
 - Gość dostaje swój język przeglądarki (polski albo angielski), w zapasie język rozmowy.
+- Teksty autora (tytuł, opis, powitanie, cel, zakazy, styl, nazwy i wskazówki pól, opcje, komunikat zastępczy) mają
+  wersje językowe jak w formularzach XBPM: ikona tłumaczeń przy polu, po dodaniu rozmowy. Bez tłumaczenia gość dostaje
+  tekst autora. Zbierane dane i wartości dla procesów nie zależą od języka. Wymaga XBPM z modułem `addons` 0.12.0.
 - Procesy w trakcie rozmowy: agent widzi tylko opis, a z wyniku (JSON) tylko dozwolone pola. Parametry z danymi
   gościa wstawia serwer. Gdy proces nie zdąży albo się nie uda, pada komunikat zastępczy.
 - Przed końcem serwer sam czyta ustalenia i czeka na potwierdzenie. Strażnik przerywa próby obejścia zasad.

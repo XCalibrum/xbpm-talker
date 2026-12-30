@@ -82,14 +82,14 @@ export function mount(element, { api, token, locale }) {
   const screen = (...children) => content.replaceChildren(...children.filter(Boolean));
   const header = () => el("div", {}, el("h1", {}, info.title), info.intro && el("p", { class: "tk-intro" }, info.intro));
   const alert = (text) => el("p", { class: "tk-alert", role: "alert" }, text);
-  const show = (value, type) => {
+  const show = (value, { type, labels }) => {
     if (value === undefined || value === null || value === "") return null;
     if (type === "boolean") return value ? t("yes") : t("no");
     if (type === "date") {
       const [y, m, d] = String(value).split("-").map(Number);
       return new Intl.DateTimeFormat(info.language === "en" ? "en-GB" : info.language, { dateStyle: "long" }).format(new Date(y, m - 1, d));
     }
-    return String(value);
+    return String(labels?.[value] ?? value);
   };
 
   function form(values) {
@@ -103,7 +103,7 @@ export function mount(element, { api, token, locale }) {
     }
     const update = (next) => {
       for (const [key, { cell, field }] of cells) {
-        const text = show(next[key], field.type);
+        const text = show(next[key], field);
         if (text === null || (cell.textContent === text && cell.dataset.empty === "false")) continue;
         cell.textContent = text;
         cell.dataset.empty = "false";

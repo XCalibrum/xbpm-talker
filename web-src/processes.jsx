@@ -7,7 +7,7 @@ import { useTexts } from "./texts";
 const PROCESSES = { path: "/x/talker/process-options", toItem: (p) => ({ id: p.id, label: p.name, to: `/processes/${p.id}` }) };
 const FIXED = ["email", "name", "record_id"];
 
-function Process({ item, guest, timed, onChange }) {
+function Process({ item, guest, timed, onChange, translate, from }) {
   const t = useTexts();
   const { Card, ChoiceField, InputField, TextArea } = ui;
   const [info, setInfo] = useState({ name: "", inputs: [] });
@@ -29,7 +29,7 @@ function Process({ item, guest, timed, onChange }) {
   return (
     <Card title={info.name || timed} collapseKey={`talker.process.${item.id}`}>
       <div className="space-y-3">
-        <InputField label={t("process_use")} info={t("process_use_info")} maxLength={300} value={item.use} onChange={(use) => onChange({ use })} />
+        <InputField translateRef={translate(`p:${item.id}:use`)} translateFrom={from} label={t("process_use")} info={t("process_use_info")} maxLength={300} value={item.use} onChange={(use) => onChange({ use })} />
         <TextArea mono label={t("process_say")} info={t("process_say_info")} rows={3} value={item.say_text} onChange={(say_text) => onChange({ say_text })} />
         {guest &&
           info.inputs.map((input) => (
@@ -51,7 +51,7 @@ function Process({ item, guest, timed, onChange }) {
   );
 }
 
-export function Processes({ value, onChange }) {
+export function Processes({ value, onChange, translate, from }) {
   const t = useTexts();
   const { InputField, PickerField, TextArea } = ui;
   const items = value.processes;
@@ -65,13 +65,15 @@ export function Processes({ value, onChange }) {
           item={item}
           guest={value.access === "guest"}
           timed={t("processes")}
+          translate={translate}
+          from={from}
           onChange={(patch) => onChange({ processes: items.map((p) => (p.id === item.id ? { ...p, ...patch } : p)) })}
         />
       ))}
       {items.length > 0 && (
         <>
           <InputField label={t("lookup_timeout")} type="number" min={5} max={180} value={String(value.lookup_timeout)} onChange={(lookup_timeout) => onChange({ lookup_timeout })} />
-          <TextArea label={t("lookup_fallback")} rows={2} value={value.lookup_fallback} onChange={(lookup_fallback) => onChange({ lookup_fallback })} />
+          <TextArea translateRef={translate("fallback")} translateFrom={from} label={t("lookup_fallback")} rows={2} value={value.lookup_fallback} onChange={(lookup_fallback) => onChange({ lookup_fallback })} />
         </>
       )}
     </div>

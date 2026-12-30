@@ -122,13 +122,22 @@ def system_prompt(language: str, warned: bool = False) -> str:
     return _SYSTEM.format(language=LANGUAGES[language]) + (_WARNED if warned else "")
 
 
+def label(field: dict[str, Any], value: Any) -> Any:
+    """Opcja pod nazwą w języku gościa (``languages.localized``). Zapisana wartość zostaje opcją autora."""
+    return field.get("labels", {}).get(value, value)
+
+
 def protected(conversation: dict[str, Any], language: str) -> list[tuple[str, int]]:
     """Teksty, których agent nie ma przytaczać: ``(tekst, ile kolejnych słów to cytat)``."""
     texts = [(system_prompt(language, True), 7), (conversation["goal"], 8), (conversation["style"], 8)]
     texts += [(line, 5) for line in conversation["forbidden"].splitlines()]
     texts += [(f["hint"], 7) for f in conversation["fields"]]
     texts += [(p.get("use", ""), 7) for p in conversation.get("processes", [])]
-    return [(text, size) for text, size in texts if text]
+    found = [(text, size) for text, size in texts if text]
+    # przy tłumaczeniu chronimy też teksty autora: model może je znać z wcześniejszych wypowiedzi
+    if "original" in conversation:
+        found += [t for t in protected(conversation["original"], language) if t not in found]
+    return found
 
 
 def summary(conversation: dict[str, Any], language: str, values: dict[str, Any]) -> str:
@@ -142,6 +151,8 @@ def summary(conversation: dict[str, Any], language: str, values: dict[str, Any])
             value = phrase(language, "yes" if value else "no")
         elif field["type"] == "date":
             value = _date(str(value), language)
+        else:
+            value = label(field, value)
         lines.append(f"{field['name']}: {str(value).rstrip('.')}.")
     lines.append(phrase(language, "confirm"))
     return "\n".join(lines)
@@ -178,17 +189,18 @@ def prompt(
             "type": f["type"],
             "required": f["required"],
             **({"hint": f["hint"]} if f["hint"] else {}),
-            **({"options": f["options"]} if f["options"] else {}),
+            **({"options": [label(f, o) for o in f["options"]]} if f["options"] else {}),
         }
         for f in conversation["fields"]
     ]
+    shown = {f["key"]: f for f in conversation["fields"]}
     data = {
         "today": f"{today.isoformat()} ({today.strftime('%A')})",
         "goal": conversation["goal"],
         "do_not_say": conversation["forbidden"],
         "style": conversation["style"],
         "wanted_fields": fields,
-        "collected": values,
+        "collected": {k: label(shown.get(k, {}), v) for k, v in values.items()},
         "transcript": [{"who": t["who"], "text": t["text"]} for t in transcript[-HISTORY:]],
         **({"sources": sources} if sources else {}),
         **({"lookups": lookups} if lookups else {}),
@@ -214,7 +226,9 @@ def _checked(field: dict[str, Any], value: Any) -> Any:
     if not text:
         return None
     if kind == "choice":
-        return next((o for o in field["options"] if o.casefold() == text.casefold()), None)
+        said = text.casefold()
+        found = next((o for o in field["options"] if o.casefold() == said), None)
+        return found or next((o for o, name in field.get("labels", {}).items() if name.casefold() == said), None)
     if kind == "date":
         try:
             return dt.date.fromisoformat(text).isoformat() if len(text) == 10 else None
