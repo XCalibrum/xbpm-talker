@@ -25,6 +25,12 @@ Dodatek do XBPM: rozmowy głosowe z agentem. W budowie.
 - Wszystko, co agent czyta na głos, jest zapisywane słownie (po polsku z odmianą, po angielsku): liczby, daty,
   godziny, kwoty i numery. Pola i napisy zostają z cyframi.
 
+## Agent układa rozmowę
+
+Agent XBPM w trybie przewodnika (albo ze skillem z zakresem procesów lub usług wyzwalających) utworzy i zmieni rozmowę
+z opisu słowami oraz doda wyzwalacz „Rozmowa”. Link dla gościa, dostęp i procesy w trakcie ustawia człowiek, a
+rozmowy z włączonym linkiem agent nie zmienia.
+
 ## Po rozmowie
 
 - W XBPM dodaj usługę wyzwalającą rodzaju „Rozmowa”, wybierz rozmowę i nazwę zdarzenia. Proces czekający na to

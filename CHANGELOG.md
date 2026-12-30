@@ -16,6 +16,7 @@
   `Host.field_values`.
 - Wyzwalacz „Rozmowa”: po rozmowie proces dostaje pola, podsumowanie, transkrypcję, powód końca i czas. Jedna rozmowa
   to jedno zdarzenie, przerwane rozmowy tylko na życzenie. Wymaga XBPM z `Host.trigger_runs` (przebiegi w dzienniku).
+- Narzędzia agentów: rozmowa z opisu (bez linku, dostępu i procesów), wyzwalacz „Rozmowa”.
 - Dziennik rozmów dla właściciela i administratora: transkrypcja, pola, procesy, usuwanie, czas przechowywania.
 - Porzucona rozmowa zamyka się sama, a pytanie bez odpowiedzi (padł węzeł) przejmuje drugi węzeł.
 - Przełącznik „Bez myślenia modelu” dla reżysera na własnym serwerze modelu.

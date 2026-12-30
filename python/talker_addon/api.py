@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from talker_addon import journal
+from talker_addon import agent, journal
 from talker_addon.languages import option_key, texts
 from talker_addon.model import ACCENTS, ConversationIn, Settings
 from talker_addon.speech import PIPER_VOICES, SUPERTONIC_VOICES, VOICES, Speech
@@ -58,7 +58,9 @@ def create_router(host: Any) -> APIRouter:
     talk = Talk(host, store, speech)
     router.talk = talk  # type: ignore[attr-defined]
     private_routes(router, talk)
-    journal.routes(router, journal.Journal(host, store, talk))
+    log = journal.Journal(host, store, talk)
+    journal.routes(router, log)
+    router.agent_tools = agent.agent_tools(host, store, log)  # type: ignore[attr-defined]
     router.public_api = public_router(talk)  # type: ignore[attr-defined]
 
     def settings() -> Settings:

@@ -171,6 +171,36 @@ class Journal:
     async def services(self, s: AsyncSession, conversation_id: str) -> list[dict[str, Any]]:
         return [t for t in await self.host.triggers(s) if t["config"]["source"]["conversation_id"] == conversation_id]
 
+    async def save_trigger(self, s: AsyncSession, actor: Any, trigger_id: str | None, body: TriggerIn) -> str:
+        conversation = self.editable(actor, body.conversation_id)
+        host = self.host
+        source = {"id": uuid.uuid4().hex, "since": time.time()}
+        if trigger_id:
+            old = next((t for t in await host.triggers(s) if t["id"] == trigger_id), None)
+            if old is None:
+                raise host.error("Nie ma takiej usługi.", 404)
+            before = old["config"]["source"]
+            if before["conversation_id"] == conversation["id"]:
+                source = {"id": before["id"], "since": before["since"]}  # nic nie ginie i nic nie wraca
+        saved = await host.save_trigger(
+            s,
+            actor,
+            trigger_id=trigger_id,
+            name=body.name,
+            event_name=body.event_name,
+            source={
+                **source,
+                "conversation_id": conversation["id"],
+                "interrupted": body.interrupted,
+                "by": actor.user_id,
+            },
+            label=conversation["name"],
+            path=conversation["id"],
+            sample=sample(conversation),
+        )
+        host.record_audit(s, "trigger_save", saved, {"conversation": conversation["name"]}, actor_id=actor.user_id)
+        return str(saved)
+
     # ------------------------------------------------------------ dziennik
 
     def line(self, conversation: dict[str, Any], talk: dict[str, Any]) -> dict[str, Any]:
@@ -236,35 +266,6 @@ def routes(router: APIRouter, journal: Journal) -> None:
         host.record_audit(s, "talk_delete", ident, {"talk": talk_id[:16]}, actor_id=actor.user_id)
         await s.commit()
 
-    async def save_trigger(s: AsyncSession, actor: Any, trigger_id: str | None, body: TriggerIn) -> str:
-        conversation = journal.editable(actor, body.conversation_id)
-        source = {"id": uuid.uuid4().hex, "since": time.time()}
-        if trigger_id:
-            old = next((t for t in await host.triggers(s) if t["id"] == trigger_id), None)
-            if old is None:
-                raise host.error("Nie ma takiej usługi.", 404)
-            before = old["config"]["source"]
-            if before["conversation_id"] == conversation["id"]:
-                source = {"id": before["id"], "since": before["since"]}  # nic nie ginie i nic nie wraca
-        saved = await host.save_trigger(
-            s,
-            actor,
-            trigger_id=trigger_id,
-            name=body.name,
-            event_name=body.event_name,
-            source={
-                **source,
-                "conversation_id": conversation["id"],
-                "interrupted": body.interrupted,
-                "by": actor.user_id,
-            },
-            label=conversation["name"],
-            path=conversation["id"],
-            sample=sample(conversation),
-        )
-        host.record_audit(s, "trigger_save", saved, {"conversation": conversation["name"]}, actor_id=actor.user_id)
-        return str(saved)
-
     @router.get("/trigger-services/{trigger_id}")
     async def trigger_detail(trigger_id: str, actor: Any = manage, s: AsyncSession = session) -> dict[str, Any]:
         found = next((t for t in await host.triggers(s) if t["id"] == trigger_id), None)
@@ -280,7 +281,7 @@ def routes(router: APIRouter, journal: Journal) -> None:
 
     @router.post("/trigger-services", status_code=201)
     async def trigger_add(body: TriggerIn, actor: Any = manage, s: AsyncSession = session) -> dict[str, str]:
-        saved = await save_trigger(s, actor, None, body)
+        saved = await journal.save_trigger(s, actor, None, body)
         await s.commit()
         return {"id": saved}
 
@@ -288,7 +289,7 @@ def routes(router: APIRouter, journal: Journal) -> None:
     async def trigger_change(
         trigger_id: str, body: TriggerIn, actor: Any = manage, s: AsyncSession = session
     ) -> dict[str, str]:
-        saved = await save_trigger(s, actor, trigger_id, body)
+        saved = await journal.save_trigger(s, actor, trigger_id, body)
         await s.commit()
         return {"id": saved}
 

@@ -22,6 +22,12 @@ Add-on for XBPM: voice conversations with an agent. Work in progress.
   conversation is added. The guest gets the version in their language, otherwise the author's text. Collected data and
   process values do not depend on the language. Needs XBPM with the `addons` module 0.12.0.
 
+## An agent builds the conversation
+
+An XBPM agent in guide mode (or with a skill that grants processes or trigger services) can create and change a
+conversation from a description and add the “Conversation” trigger. The guest link, access and processes during the
+conversation are set by a person, and the agent does not change a conversation whose link is on.
+
 ## After the conversation
 
 - In XBPM add a trigger service of the “Conversation” kind, pick the conversation and an event name. A process waiting
