@@ -340,7 +340,7 @@ def public_router(talk: Talk) -> APIRouter:
             raise talk.fail("Ta rozmowa wymaga zalogowania.", 401)
         return conversation
 
-    @router.get("/{token}/worklet.js")
+    @router.get("/{token}/worklet")  # bez kropki: most przepuszcza tylko takie człony adresu
     async def worklet(token: str) -> Response:
         talk.conversation(token)
         return FileResponse(WORKLET, media_type="text/javascript")

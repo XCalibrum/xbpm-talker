@@ -77,7 +77,7 @@ export function mount(element, { api, token, locale }) {
     if (type === "boolean") return value ? t("yes") : t("no");
     if (type === "date") {
       const [y, m, d] = String(value).split("-").map(Number);
-      return new Intl.DateTimeFormat(info.language, { dateStyle: "long" }).format(new Date(y, m - 1, d));
+      return new Intl.DateTimeFormat(info.language === "en" ? "en-GB" : info.language, { dateStyle: "long" }).format(new Date(y, m - 1, d));
     }
     return String(value);
   };
@@ -186,7 +186,7 @@ export function mount(element, { api, token, locale }) {
       context = new AudioContext();
       stream = await microphone();
       await context.resume();
-      await context.audioWorklet.addModule(`${api}/worklet.js`);
+      await context.audioWorklet.addModule(`${api}/worklet`);
     } catch (e) {
       stream?.getTracks().forEach((track) => track.stop());
       void context?.close();

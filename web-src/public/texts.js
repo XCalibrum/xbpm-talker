@@ -24,7 +24,7 @@ export const TEXTS = {
     thinking: "Myślę",
     ended: "Rozmowa zakończona",
     end: "Zakończ rozmowę",
-    end_done: "Dziękujemy. Ustalenia są w formularzu obok.",
+    end_done: "Dziękujemy. Ustalenia są w formularzu.",
     end_bye: "Dziękujemy za rozmowę.",
     end_time: "Skończył się czas rozmowy.",
     end_error: "Rozmowa została przerwana z powodu błędu po naszej stronie. Spróbuj później.",

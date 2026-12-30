@@ -136,7 +136,7 @@ async def test_page_shows_only_what_the_guest_may_see(client: Any, settings: Any
 
     assert (await client.get(f"/api/public-x/talker/{'z' * 32}")).status_code == 404
     assert (await client.get("/api/public-x/talker/public.js")).status_code == 200
-    worklet = await client.get(f"/api/public-x/talker/{token}/worklet.js")
+    worklet = await client.get(f"/api/public-x/talker/{token}/worklet")
     assert worklet.status_code == 200 and "talker-capture" in worklet.text
 
     # w bazie dodatku jest tylko skrót linku
