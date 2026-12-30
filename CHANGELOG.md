@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (niewydane)
+## 0.1.0 (2026-12-30)
 
 - Lista i edytor rozmów, udostępnianie.
 - Ustawienia dodatku, instalacja Supertonic, Parakeet i Pipera, odsłuch głosu i powitania.
