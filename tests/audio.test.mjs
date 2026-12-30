@@ -36,9 +36,16 @@ test("krótki stuk nie jest wypowiedzią", () => {
 
 test("cichym echem nie przerwie się agentowi", () => {
   const listener = createListener();
-  assert.deepEqual(run(listener, 0.03, 2000, true), []);
+  assert.deepEqual(run(listener, 0.018, 2000, true), []);
   assert.deepEqual(run(listener, 0.2, 200, true), []);
   assert.deepEqual(run(listener, 0.2, 200, true).map((e) => e.type), ["start"]);
+});
+
+test("mowa z przerwami między sylabami też przerywa", () => {
+  const listener = createListener();
+  const events = [];
+  for (let i = 0; i < 8; i++) events.push(...run(listener, 0.05, 120, true), ...run(listener, 0.001, 80, true));
+  assert.equal(events[0]?.type, "start");
 });
 
 test("próg idzie za szumem otoczenia", () => {

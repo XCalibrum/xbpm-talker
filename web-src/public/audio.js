@@ -53,14 +53,16 @@ export function encodeWav(chunks, rate = RATE) {
 }
 
 const PRE_MS = 400;
+/** przy przerywaniu rozpoznanie trwa dłużej, więc pamiętamy więcej, żeby nie zgubić początku zdania */
+const PRE_TALKING_MS = 1200;
 const END_MS = 900;
 const MAX_MS = 28_000;
 const MIN_VOICED_MS = 200;
 
 /**
  * Wypowiedzi ze strumienia próbek 16 kHz. `push` oddaje `{type: "start"}`, `{type: "end", chunks}` albo `null`.
- * Próg zależy od szumu otoczenia. Gdy agent mówi (`talking`), trzeba mówić głośniej i dłużej, żeby mu przerwać:
- * resztki echa nie mogą go uciszać.
+ * Próg zależy od szumu otoczenia. Gdy agent mówi (`talking`), trzeba mówić trochę głośniej i dłużej, żeby mu
+ * przerwać: resztki echa nie mogą go uciszać. Przerwy między sylabami nie kasują wtedy od razu tego, co słyszano.
  */
 export function createListener(rate = RATE) {
   let noise = 0.004;
@@ -89,14 +91,15 @@ export function createListener(rate = RATE) {
       const ms = (chunk.length / rate) * 1000;
       const level = Math.sqrt(chunk.reduce((n, v) => n + v * v, 0) / chunk.length);
       const base = Math.min(0.08, Math.max(0.012, noise * 3));
-      const threshold = talking ? Math.max(0.045, base * 2) : base;
+      const threshold = talking ? Math.max(0.025, base * 1.6) : base;
       if (!speech) {
         before.push(chunk);
         beforeMs += ms;
-        while (before.length > 1 && beforeMs - (before[0].length / rate) * 1000 > PRE_MS) beforeMs -= (before.shift().length / rate) * 1000;
+        const keep = talking ? PRE_TALKING_MS : PRE_MS;
+        while (before.length > 1 && beforeMs - (before[0].length / rate) * 1000 > keep) beforeMs -= (before.shift().length / rate) * 1000;
         if (level >= threshold) loud += ms;
         else {
-          loud = Math.max(0, loud - ms);
+          loud = Math.max(0, loud - (talking ? ms / 2 : ms));
           if (!talking) noise += (level - noise) * Math.min(1, ms / 500);
         }
         if (loud < (talking ? 300 : 100)) return null;
