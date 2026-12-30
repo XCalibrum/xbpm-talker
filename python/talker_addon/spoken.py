@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from talker_addon.numbers_pl import LIMIT, cardinal, digits, ordinal, plural_kind
+from talker_addon.spoken_en import spoken_en
 
 #: ``oficjalnie``: „dziewiąta trzydzieści”. ``potocznie``: „wpół do dziesiątej”.
 HOUR_STYLES = ("oficjalnie", "potocznie")
@@ -280,9 +281,9 @@ _ABBREVIATIONS = (
 )
 
 
-def _clean(text: str) -> str:
-    """Bez znaczników Markdown i znaków, których synteza nie przeczyta."""
-    text = re.sub(r"(?<=\d)\s?½", ",5", text).replace("½", "pół")
+def _strip_markup(text: str, half_after_digit: str, half: str) -> str:
+    """Bez znaczników Markdown i znaków, których synteza nie przeczyta (wspólne dla obu języków)."""
+    text = re.sub(r"(?<=\d)\s?½", half_after_digit, text).replace("½", half)
     text = text.replace("m²", "m2")
     text = unicodedata.normalize("NFKC", text).replace("\u00a0", " ").replace("\u202f", " ")
     # pole z formatowaniem poprzedza znaki ukośnikiem: „1\.”, „\-”
@@ -290,7 +291,11 @@ def _clean(text: str) -> str:
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"(?m)^[ \t]{0,3}(#{1,6}|>|[-*+])\s+", "", text)
     text = re.sub(r"\*\*|__|`|~~|(?<!\w)[*_](?=\w)|(?<=\w)[*_](?!\w)", "", text)
-    text = text.replace("–", "-").replace("—", "-").replace("−", "-")
+    return text.replace("–", "-").replace("—", "-").replace("−", "-")
+
+
+def _clean(text: str) -> str:
+    text = _strip_markup(text, ",5", "pół")
     for pattern, words in _ABBREVIATIONS:
         text = re.sub(pattern, words, text)
     # jednostka przyklejona do liczby: 5km, 100zł, 30min
@@ -809,27 +814,30 @@ def _rest(text: str) -> str:
     return "".join(" " if unicodedata.category(c).startswith("N") else c for c in text)
 
 
-def spoken(text: str, hour_style: str = "oficjalnie") -> str:
-    """Tekst gotowy do syntezy mowy."""
+def spoken(text: str, hour_style: str = "oficjalnie", language: str = "pl") -> str:
+    """Tekst gotowy do syntezy mowy, w języku rozmowy (``pl`` albo ``en``)."""
     if not text:
         return ""
     style = hour_style if hour_style in HOUR_STYLES else HOUR_STYLES[0]
-    text = _clean(text)
-    steps: tuple[Callable[[str], str], ...] = (
-        _dates,
-        _years,
-        lambda t: _times(t, style),
-        _money,
-        _units,
-        _floors,
-        _identifiers,
-        _codes,
-        _ranges,
-        _plain,
-        _rest,
-    )
-    for step in steps:
-        text = step(text)
+    if language == "en":
+        text = _rest(spoken_en(_strip_markup(text, ".5", " and a half"), style))
+    else:
+        text = _clean(text)
+        steps: tuple[Callable[[str], str], ...] = (
+            _dates,
+            _years,
+            lambda t: _times(t, style),
+            _money,
+            _units,
+            _floors,
+            _identifiers,
+            _codes,
+            _ranges,
+            _plain,
+            _rest,
+        )
+        for step in steps:
+            text = step(text)
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r" +([.,;:!?])", r"\1", text)
     return text.strip()

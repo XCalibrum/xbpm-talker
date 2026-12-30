@@ -9,7 +9,8 @@ Rozmowę tworzy osoba z prawem do zarządzania procesami. Widzi ją właściciel
 from __future__ import annotations
 
 import base64
-from typing import Any
+import secrets
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,12 +20,14 @@ from talker_addon.model import ACCENTS, ConversationIn, Settings
 from talker_addon.speech import PIPER_VOICES, SUPERTONIC_VOICES, VOICES, Speech
 from talker_addon.spoken import spoken
 from talker_addon.store import Store
+from talker_addon.talk import Talk, private_routes, public_router
 
 
 class SpokenIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str = Field(max_length=600)
+    language: Literal["pl", "en"] = "pl"
 
 
 class PreviewIn(SpokenIn):
@@ -50,6 +53,10 @@ def create_router(host: Any) -> APIRouter:
     author = Depends(host.require("process.manage"))
     manage = Depends(host.require("settings.manage"))
     server_admin = Depends(host.admin)
+    talk = Talk(host, store, speech)
+    router.talk = talk  # type: ignore[attr-defined]
+    private_routes(router, talk)
+    router.public_api = public_router(talk)  # type: ignore[attr-defined]
 
     def settings() -> Settings:
         return Settings.model_validate(store.settings())
@@ -67,7 +74,10 @@ def create_router(host: Any) -> APIRouter:
         return row
 
     def public(actor: Any, row: dict[str, Any]) -> dict[str, Any]:
-        return {**row, "can_edit": host.can_edit(actor, row["owner_id"])}
+        row = {"access": "link", "external": False, **row}
+        can_edit = host.can_edit(actor, row["owner_id"])
+        link = {"has_link": store.has_link(row["id"]), "problems": talk.problems(row)} if can_edit else {}
+        return {**row, **link, "can_edit": can_edit}
 
     async def checked_processes(
         s: AsyncSession, actor: Any, owner_id: str, body: ConversationIn, before: dict[str, Any] | None
@@ -103,11 +113,9 @@ def create_router(host: Any) -> APIRouter:
         q: str = "", limit: int = Query(20, ge=1, le=1000), offset: int = Query(0, ge=0), actor: Any = user
     ) -> dict[str, Any]:
         needle = q.strip().casefold()
-        default_mode = settings().mode
         found = [
             {
-                **{k: r[k] for k in ("id", "name", "visibility", "updated")},
-                "mode": r["mode"] or default_mode,
+                **{k: r[k] for k in ("id", "name", "visibility", "updated", "language")},
                 "fields": len(r["fields"]),
                 "can_edit": host.can_edit(actor, r["owner_id"]),
             }
@@ -156,6 +164,25 @@ def create_router(host: Any) -> APIRouter:
         await s.commit()
         store.delete(ident)
 
+    # ------------------------------------------------------------ link dla gościa
+
+    @router.post("/conversations/{ident}/link", status_code=201)
+    async def make_link(ident: str, actor: Any = author, s: AsyncSession = session) -> dict[str, str]:
+        """Nowy link zastępuje poprzedni. Widać go tylko teraz: w bazie zostaje skrót."""
+        row = edit(actor, ident)
+        token = secrets.token_urlsafe(24)
+        host.record_audit(s, "link_create", ident, {"name": row["name"]}, actor_id=actor.user_id)
+        await s.commit()
+        store.set_link(ident, token)
+        return {"path": f"/public/x/{host.addon_id}/{token}"}
+
+    @router.delete("/conversations/{ident}/link", status_code=204)
+    async def drop_link(ident: str, actor: Any = author, s: AsyncSession = session) -> None:
+        row = edit(actor, ident)
+        host.record_audit(s, "link_delete", ident, {"name": row["name"]}, actor_id=actor.user_id)
+        await s.commit()
+        store.drop_link(ident)
+
     @router.get("/process-options")
     async def process_options(
         q: str = "",
@@ -190,7 +217,7 @@ def create_router(host: Any) -> APIRouter:
     @router.post("/spoken")
     async def read_as(body: SpokenIn, _: Any = user) -> dict[str, str]:
         """Jak agent przeczyta tekst: liczby, daty i kwoty słownie."""
-        return {"text": spoken(body.text, settings().hour_style)}
+        return {"text": spoken(body.text, settings().hour_style, body.language)}
 
     @router.post("/preview")
     async def preview(body: PreviewIn, actor: Any = user) -> dict[str, str]:
@@ -204,6 +231,7 @@ def create_router(host: Any) -> APIRouter:
             speed=body.speed,
             hour_style=current.hour_style,
             piper=current.piper.model_dump(),
+            language=body.language,
         )
         return {"spoken": read, "audio": base64.b64encode(audio).decode()}
 
@@ -298,6 +326,12 @@ def create_router(host: Any) -> APIRouter:
     async def uninstall(_s: AsyncSession, _actor: Any) -> None:
         speech.stop()
 
+    async def public_external(token: str) -> bool:
+        """Przez most tylko rozmowa z linkiem, którą autor otworzył na zewnątrz."""
+        row = store.by_token(token)
+        return bool(row and row.get("access", "link") == "link" and row.get("external"))
+
+    router.public_external = public_external  # type: ignore[attr-defined]
     router.share_kinds = {  # type: ignore[attr-defined]
         "conversation": {"label": "rozmowa", "get": get_shared, "set_visibility": set_visibility, "find": find_ids}
     }

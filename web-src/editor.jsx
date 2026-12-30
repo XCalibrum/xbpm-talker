@@ -5,13 +5,14 @@ import { GripVertical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Captioned, HOME, Preview, Spoken, useLoad } from "./common";
+import { LinkCard } from "./link";
 import { useTexts } from "./texts";
 
 const PROCESSES = { path: "/x/talker/process-options", toItem: (p) => ({ id: p.id, label: p.name, to: `/processes/${p.id}` }) };
 const TYPES = ["text", "number", "amount", "date", "time", "phone", "email", "boolean", "choice"];
 const LIMITS = ["max_minutes", "max_parallel", "starts_per_hour", "minutes_per_day", "keep_days"];
 const EMPTY = {
-  name: "", goal: "", fields: [], forbidden: "", greeting: "", language: "pl", mode: "", voice: "",
+  name: "", goal: "", fields: [], forbidden: "", greeting: "", language: "pl", mode: "", voice: "", access: "link", external: false,
   openai_voice: "", speed: 1, style: "", page: { title: "", intro: "", accent: "indigo" }, processes: [],
   limits: Object.fromEntries(LIMITS.map((k) => [k, null])),
 };
@@ -118,6 +119,8 @@ export function ConversationEditor() {
           fields: c.fields.map(withRow),
           processes: c.processes.map((p) => p.id),
           can_edit: c.can_edit,
+          has_link: c.has_link,
+          problems: c.problems ?? [],
         }),
       (e) => setError(humanMessage(e)),
     );
@@ -127,13 +130,18 @@ export function ConversationEditor() {
 
   const set = (patch) => setValue((v) => ({ ...v, ...patch }));
   const page = (patch) => set({ page: { ...value.page, ...patch } });
-  const mode = value.mode || options.mode;
-  const voiceName = (id) => options.voices.find((v) => v.id === id)?.label ?? id;
+  const english = value.language === "en";
+  // głosy Pipera są tylko polskie
+  const voices = options.voices.filter((v) => !english || !v.id.startsWith("piper:"));
+  const usual = voices.find((v) => v.id === options.voice) ?? voices.find((v) => v.id === "supertonic:7");
+  const language = (next) =>
+    set({ language: next, ...(next !== "pl" && value.voice.startsWith("piper:") ? { voice: "" } : {}) });
+  const sample = english ? t("sample_en") : t("sample_pl");
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
-      const { can_edit: _can, ...rest } = value;
+      const { can_edit: _can, has_link: _link, problems: _problems, ...rest } = value;
       await api(conversationId ? `/x/talker/conversations/${conversationId}` : "/x/talker/conversations", { method: conversationId ? "PUT" : "POST", body: body(rest) });
       navigate(HOME, { replace: true });
     } catch (e) {
@@ -172,11 +180,14 @@ export function ConversationEditor() {
 
       <Card title={t("talk")} collapseKey="talker.form.talk">
         <div className="space-y-4">
+          <Captioned text={t("language")}>
+            <Segmented label={t("language")} value={value.language} onChange={language} options={["pl", "en"].map((v) => ({ value: v, label: t(`language_${v}`) }))} />
+          </Captioned>
           <TextArea label={t("goal")} rows={4} value={value.goal} onChange={(goal) => set({ goal })} />
-          <TextArea label={t("forbidden")} rows={3} value={value.forbidden} onChange={(forbidden) => set({ forbidden })} />
+          <TextArea label={t("forbidden")} rows={3} info={t("forbidden_info")} value={value.forbidden} onChange={(forbidden) => set({ forbidden })} />
           <TextArea label={t("greeting")} rows={2} value={value.greeting} onChange={(greeting) => set({ greeting })} />
-          <Spoken text={value.greeting} />
-          {mode === "local" && <Preview text={value.greeting} voice={value.voice} speed={Number(value.speed) || 1} label={t("listen_greeting")} />}
+          <Spoken text={value.greeting} language={value.language} />
+          <Preview text={value.greeting} voice={value.voice || usual?.id} language={value.language} speed={Number(value.speed) || 1} label={t("listen_greeting")} />
         </div>
       </Card>
 
@@ -186,34 +197,20 @@ export function ConversationEditor() {
 
       <Card title={t("voice_section")} collapseKey="talker.form.voice">
         <div className="space-y-4">
-          <Captioned text={t("mode")}>
-<Segmented
-            label={t("mode")}
-            value={value.mode || "default"}
-            onChange={(m) => set({ mode: m === "default" ? "" : m })}
-            options={[{ value: "default", label: `${t("by_settings")} (${t(options.mode)})` }, { value: "local", label: t("local") }, { value: "openai", label: t("openai") }]}
-          />
-</Captioned>
-          {mode === "local" ? (
-            <>
-              <Captioned text={t("voice")}>
-<ChoiceField
-                label={t("voice")}
-                modal
-                value={value.voice || "default"}
-                onChange={(v) => set({ voice: v === "default" ? "" : v })}
-                choices={[
-                  { value: "default", label: `${t("by_settings")} (${voiceName(options.voice)})` },
-                  ...options.voices.map((v) => ({ value: v.id, label: v.label, detail: v.ready ? undefined : t("not_installed") })),
-                ]}
-              />
-</Captioned>
-              <InputField label={t("speed")} type="number" min={0.7} max={1.4} step={0.05} value={String(value.speed)} onChange={(speed) => set({ speed })} />
-              <Preview text={value.greeting.trim() || t("sample")} voice={value.voice} speed={Number(value.speed) || 1} label={t("listen_voice")} />
-            </>
-          ) : (
-            <InputField label={t("openai_voice")} maxLength={40} info={t("openai_no_preview")} value={value.openai_voice} onChange={(openai_voice) => set({ openai_voice })} />
-          )}
+          <Captioned text={t("voice")}>
+            <ChoiceField
+              label={t("voice")}
+              modal
+              value={value.voice || "default"}
+              onChange={(v) => set({ voice: v === "default" ? "" : v })}
+              choices={[
+                { value: "default", label: `${t("by_settings")} (${usual?.label ?? ""})` },
+                ...voices.map((v) => ({ value: v.id, label: v.label, detail: v.ready ? undefined : t("not_installed") })),
+              ]}
+            />
+          </Captioned>
+          <InputField label={t("speed")} type="number" min={0.7} max={1.4} step={0.05} value={String(value.speed)} onChange={(speed) => set({ speed })} />
+          <Preview text={value.greeting.trim() || sample} voice={value.voice || usual?.id} language={value.language} speed={Number(value.speed) || 1} label={t("listen_voice")} />
           <TextArea label={t("style")} rows={3} value={value.style} onChange={(style) => set({ style })} />
         </div>
       </Card>
@@ -226,6 +223,10 @@ export function ConversationEditor() {
 <Segmented label={t("accent")} value={value.page.accent} onChange={(accent) => page({ accent })} options={options.accents.map((a) => ({ value: a, label: t(`accent_${a}`) }))} />
 </Captioned>
         </div>
+      </Card>
+
+      <Card title={t("link")} info={t("link_info")} collapseKey="talker.form.link">
+        <LinkCard id={conversationId} value={value} onChange={set} />
       </Card>
 
       <Card title={t("processes")} info={t("processes_info")} collapseKey="talker.form.processes">

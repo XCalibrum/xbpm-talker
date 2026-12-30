@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/** Ustawienia → Dodatki → Talker: tryb głosu, modele, Piper, reżyser i limity. */
+/** Ustawienia → Dodatki → Talker: modele, Piper, reżyser i limity. Tryb OpenAI jest na razie ukryty. */
 import { api, humanMessage, t as hostText, ui } from "@xbpm/sdk";
 import { Download, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -7,7 +7,6 @@ import { Captioned, Preview } from "./common";
 import { useTexts } from "./texts";
 
 const RUNTIMES = ["claude-cli", "copilot-cli", "cursor-cli", "openai-compatible"];
-const CREDENTIALS = { path: "/x/talker/credential-options", toItem: (c) => ({ id: c.id, label: c.name, detail: c.kind }) };
 const LIMITS = ["max_minutes", "max_parallel", "starts_per_hour", "minutes_per_day", "keep_days"];
 const KEYS = ["mode", "voice", "hour_style", "openai", "piper", "director", "limits"];
 
@@ -68,7 +67,7 @@ function Components({ items, onChange, onError }) {
 
 export function Settings() {
   const t = useTexts();
-  const { Alert, Button, Card, ChoiceField, InputField, ModelField, PickerChoiceField, ProgressIndicator, Segmented } = ui;
+  const { Alert, Button, Card, ChoiceField, InputField, ModelField, ProgressIndicator, Segmented } = ui;
   const [saved, setSaved] = useState(null);
   const [value, setValue] = useState(null);
   const [error, setError] = useState(null);
@@ -128,22 +127,18 @@ export function Settings() {
   const components = (ids) => (
     <Components items={saved.components.filter((c) => ids.includes(c.id))} onError={setError} onChange={(next) => setSaved((s) => ({ ...s, components: next }))} />
   );
-  const { openai, piper, director, limits } = value;
+  const { piper, director, limits } = value;
 
   return (
     <div className="space-y-3">
       {error && <Alert>{error}</Alert>}
-      <Captioned text={t("mode_default")}>
-<Segmented label={t("mode_default")} value={value.mode} onChange={(mode) => set({ mode })} options={["local", "openai"].map((v) => ({ value: v, label: t(v) }))} />
-</Captioned>
-
       <Card title={t("local_section")} info={t("offline_info").replace("{dir}", saved.data_dir)} collapseKey="talker.settings.local">
         <div className="space-y-4">
           {components(["supertonic", "parakeet"])}
           <Captioned text={t("voice_default")}>
 <ChoiceField label={t("voice_default")} modal value={value.voice} onChange={(voice) => set({ voice })} choices={saved.voices.map((v) => ({ value: v.id, label: v.label }))} />
 </Captioned>
-          <Preview text={t("sample")} voice={value.voice} label={t("listen_voice")} />
+          <Preview text={t("sample_pl")} voice={value.voice} label={t("listen_voice")} />
           <Captioned text={t("hour_style")}>
 <Segmented label={t("hour_style")} value={value.hour_style} onChange={(hour_style) => set({ hour_style })} options={["oficjalnie", "potocznie"].map((v) => ({ value: v, label: t(`hours_${v}`) }))} />
 </Captioned>
@@ -162,27 +157,6 @@ export function Settings() {
           {dirty && <p className="text-xs text-muted">{t("save_first")}</p>}
           <ProgressIndicator active={busy === "check"} />
           {check && (check.ok ? <p role="status" className="break-words text-sm">{check.text}</p> : <Alert>{check.text}</Alert>)}
-        </div>
-      </Card>
-
-      <Card title="OpenAI" collapseKey="talker.settings.openai">
-        <div className="space-y-4">
-          <PickerChoiceField
-            modalOnly
-            label={t("credential")}
-            source={CREDENTIALS}
-            value={openai.credential_id || null}
-            currentLabel={saved.credential_name || undefined}
-            onChange={(credential_id) => set({ openai: { ...openai, credential_id } })}
-            empty={<p className="text-sm text-muted">{t("credential_none")}</p>}
-          />
-          {openai.credential_id && (
-            <Button variant="ghost" onClick={() => set({ openai: { ...openai, credential_id: "" } })}>
-              {t("credential_clear")}
-            </Button>
-          )}
-          <InputField label={t("openai_model")} maxLength={80} value={openai.model} onChange={(model) => set({ openai: { ...openai, model } })} />
-          <InputField label={t("openai_voice")} maxLength={40} value={openai.voice} onChange={(voice) => set({ openai: { ...openai, voice } })} />
         </div>
       </Card>
 

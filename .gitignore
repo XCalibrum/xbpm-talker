@@ -10,3 +10,5 @@ todo/
 *.pdf
 .env
 .secret/
+web/public.js
+web/worklet.js

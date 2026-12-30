@@ -77,7 +77,11 @@ class ConversationIn(_Body):
     fields: list[Wanted] = Field(default_factory=list, max_length=30)
     forbidden: str = Field("", max_length=4000)
     greeting: str = Field("", max_length=600)
-    language: Literal["pl"] = "pl"
+    language: Literal["pl", "en"] = "pl"
+    #: kto wejdzie z linku: każdy, kto go ma, albo tylko osoba zalogowana w XBPM
+    access: Literal["link", "login"] = "link"
+    #: link działa też przez most (z zewnątrz firmy), tylko przy ``access = link``
+    external: bool = False
     #: pusty tryb i głos: z ustawień dodatku
     mode: Literal["", "local", "openai"] = ""
     voice: str = ""
@@ -94,6 +98,14 @@ class ConversationIn(_Body):
         if value and value not in VOICES:
             raise ValueError("Nie ma takiego głosu.")
         return value
+
+    @model_validator(mode="after")
+    def _language(self) -> ConversationIn:
+        if self.language != "pl" and self.voice.startswith("piper:"):
+            raise ValueError("Głosy Pipera są tylko polskie. Do rozmowy po angielsku wybierz głos Supertonic.")
+        if self.access != "link":
+            self.external = False
+        return self
 
     @model_validator(mode="after")
     def _keys(self) -> ConversationIn:

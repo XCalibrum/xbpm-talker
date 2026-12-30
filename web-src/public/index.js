@@ -1,0 +1,474 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Strona rozmowy (`web/public.js`), bez Reacta. Tekst od gościa i z modelu trafia na stronę tylko przez
+ * `textContent`. Rozmowa na zmianę: słuchanie w przeglądarce, rozpoznawanie, reżyser i głos na serwerze.
+ */
+import { createListener, createResampler, encodeWav } from "./audio";
+import { ACCENTS, CSS } from "./style";
+import { TEXTS } from "./texts";
+
+const IDLE_END_MS = 90_000;
+const MIC_ICON =
+  "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3";
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === false) continue;
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key in node && typeof value !== "string") node[key] = value;
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  node.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
+function micIcon(size) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "aria-hidden": "true" }))
+    svg.setAttribute(k, v);
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", MIC_ICON);
+  svg.append(path);
+  return svg;
+}
+
+class HttpError extends Error {
+  constructor(status) {
+    super(`HTTP ${status}`);
+    this.status = status;
+  }
+}
+
+export function mount(element, { api, token, locale }) {
+  let texts = TEXTS[String(locale).startsWith("pl") ? "pl" : "en"];
+  const t = (key, values = {}) => Object.entries(values).reduce((s, [k, v]) => s.replace(`{${k}}`, v), texts[key]);
+  const content = el("div", { class: "tk" });
+  element.append(el("style", {}, CSS), content);
+
+  // dla zalogowanych te same trasy, token w nagłówku
+  let base = api;
+  let headers = {};
+  let info = null;
+  let talk = null; // trwająca rozmowa
+  let gone = false;
+
+  const request = async (path, { body, raw, extra, keepalive } = {}) => {
+    const options = { method: body !== undefined || raw ? "POST" : "GET", headers: { ...headers, ...extra }, keepalive };
+    if (body !== undefined) {
+      options.body = JSON.stringify(body);
+      options.headers["Content-Type"] = "application/json";
+    } else if (raw) {
+      options.body = raw;
+      options.headers["Content-Type"] = "audio/wav";
+    }
+    const response = await fetch(base + path, options);
+    if (!response.ok) throw new HttpError(response.status);
+    return response;
+  };
+  const json = async (path, options) => (await request(path, options)).json();
+
+  const screen = (...children) => content.replaceChildren(...children);
+  const header = () => el("div", {}, el("h1", {}, info.title), info.intro && el("p", { class: "tk-intro" }, info.intro));
+  const alert = (text) => el("p", { class: "tk-alert", role: "alert" }, text);
+  const show = (value, type) => {
+    if (value === undefined || value === null || value === "") return null;
+    if (type === "boolean") return value ? t("yes") : t("no");
+    if (type === "date") {
+      const [y, m, d] = String(value).split("-").map(Number);
+      return new Intl.DateTimeFormat(info.language, { dateStyle: "long" }).format(new Date(y, m - 1, d));
+    }
+    return String(value);
+  };
+
+  function form(values) {
+    if (!info.fields.length) return null;
+    const cells = new Map();
+    const list = el("dl");
+    for (const field of info.fields) {
+      const cell = el("dd", { "data-empty": "true", "data-key": field.key }, t("empty"));
+      cells.set(field.key, { cell, field });
+      list.append(el("div", {}, el("dt", {}, field.required ? `${field.name} (${t("required")})` : field.name), cell));
+    }
+    const update = (next) => {
+      for (const [key, { cell, field }] of cells) {
+        const text = show(next[key], field.type);
+        if (text === null || (cell.textContent === text && cell.dataset.empty === "false")) continue;
+        cell.textContent = text;
+        cell.dataset.empty = "false";
+        cell.classList.remove("tk-new");
+        void cell.offsetWidth; // ponowne uruchomienie animacji
+        cell.classList.add("tk-new");
+      }
+    };
+    update(values);
+    const node = el("section", { class: "tk-card", "aria-label": t("form"), "aria-live": "polite" }, el("h2", {}, t("form")), list);
+    return { node, update };
+  }
+
+  // ------------------------------------------------------------ ekrany
+
+  function intro(problem = "") {
+    const start = el("button", { type: "button", class: "tk-start", disabled: true, "aria-label": t("start"), title: t("start"), onclick: () => begin() }, micIcon(40));
+    const consent = el("input", { type: "checkbox", onchange: (e) => (start.disabled = !e.target.checked) });
+    screen(
+      header(),
+      problem && alert(problem),
+      el(
+        "section",
+        { class: "tk-card tk-center" },
+        el("p", {}, el("strong", {}, t("notice"))),
+        el("p", { class: "tk-muted" }, t("data", { days: info.keep_days })),
+        el("label", { class: "tk-consent" }, consent, el("span", {}, t("consent"))),
+        start,
+        el("p", { class: "tk-muted" }, t("minutes", { minutes: Math.round(info.max_seconds / 60) })),
+      ),
+      form({})?.node,
+    );
+  }
+
+  function message(text, ...more) {
+    screen(info ? header() : null, alert(text), ...more);
+  }
+
+  // ------------------------------------------------------------ rozmowa
+
+  async function microphone() {
+    if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) throw new Error("insecure");
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch (e) {
+      throw new Error(e?.name === "NotAllowedError" || e?.name === "SecurityError" ? "denied" : "no_mic");
+    }
+  }
+
+  function view() {
+    const orb = el("div", { class: "tk-orb", "data-state": "connecting", "aria-hidden": "true" }, micIcon(32));
+    const state = el("p", { class: "tk-state", role: "status" }, t("connecting"));
+    const note = el("p", { class: "tk-muted", role: "status" });
+    const controls = el("div", { class: "tk-center" });
+    const log = el("ul", { class: "tk-log", "aria-live": "polite" });
+    const fields = form({});
+    const stop = el("button", { type: "button", onclick: () => finish("guest") }, t("end"));
+    controls.append(stop);
+    screen(
+      header(),
+      el("section", { class: "tk-card tk-center" }, orb, state, note, controls),
+      el("section", { class: "tk-card", "aria-label": t("captions") }, el("h2", {}, t("captions")), log),
+      fields?.node,
+    );
+    stop.focus();
+    return {
+      controls,
+      stop,
+      note: (text) => (note.textContent = text),
+      state(name) {
+        orb.dataset.state = name;
+        state.textContent = t(name);
+      },
+      caption(who, text) {
+        const line = el("span", {}, text);
+        log.append(el("li", { "data-who": who }, el("span", { class: "tk-who" }, t(who === "guest" ? "you" : "agent")), line));
+        log.scrollTop = log.scrollHeight;
+        return line;
+      },
+      scroll: () => (log.scrollTop = log.scrollHeight),
+      values: (next) => fields?.update(next),
+    };
+  }
+
+  async function begin() {
+    let stream = null;
+    let context = null;
+    try {
+      // kontekst powstaje od razu po kliknięciu, inaczej przeglądarka go wstrzyma
+      context = new AudioContext();
+      stream = await microphone();
+      await context.resume();
+      await context.audioWorklet.addModule(`${api}/worklet.js`);
+    } catch (e) {
+      stream?.getTracks().forEach((track) => track.stop());
+      void context?.close();
+      return intro(t(["insecure", "denied", "no_mic"].includes(e.message) ? e.message : "offline"));
+    }
+    const current = {
+      stream,
+      context,
+      view: view(),
+      listener: createListener(),
+      generation: 0, // które odtwarzanie jest aktualne
+      asked: 0, // która prośba o odpowiedź jest aktualna
+      playing: null, // { turn, index, stop }
+      heard: "",
+      busy: 0,
+      held: null,
+      over: false,
+      timers: [],
+      idleSince: Date.now(),
+    };
+    talk = current;
+
+    const resample = createResampler(context.sampleRate);
+    const source = context.createMediaStreamSource(stream);
+    const capture = new AudioWorkletNode(context, "talker-capture");
+    const silent = context.createGain();
+    silent.gain.value = 0;
+    source.connect(capture).connect(silent).connect(context.destination);
+    capture.port.onmessage = (e) => onSamples(current, resample(e.data));
+    stream.getAudioTracks()[0].addEventListener("ended", () => talk === current && !current.over && finish("error", t("mic_lost")));
+
+    try {
+      const started = await json("/start", { body: { consent: true } });
+      if (talk !== current) return;
+      current.session = started.session;
+      current.timers.push(setTimeout(() => answer(current), started.max_seconds * 1000 + 500));
+      current.timers.push(
+        setInterval(() => {
+          if (current.busy || current.playing || current.listener.active) current.idleSince = Date.now();
+          else if (Date.now() - current.idleSince > IDLE_END_MS) finish("silence");
+        }, 1000),
+      );
+      await play(current, started);
+    } catch (e) {
+      if (talk !== current) return;
+      release(current);
+      talk = null;
+      intro(t(e.status === 429 ? "limit" : e.status === 409 ? "unavailable" : e.status === 404 ? "missing" : e.status === 401 ? "login" : "offline"));
+    }
+  }
+
+  function onSamples(current, chunk) {
+    if (talk !== current || current.over || !current.session) return;
+    const event = current.listener.push(chunk, current.playing !== null);
+    if (!event) return;
+    if (event.type === "start") {
+      if (current.playing) interrupt(current);
+      current.view.state("hearing");
+      current.view.note("");
+    } else if (event.type === "end") {
+      void say(current, encodeWav(event.chunks));
+    } else {
+      // krótki hałas: wracamy do tego, co było
+      if (current.held) void play(current, current.held);
+      else current.view.state(current.busy ? "thinking" : "listening");
+    }
+  }
+
+  function interrupt(current) {
+    const { turn, index, stop } = current.playing;
+    current.playing = null;
+    current.heard = `${turn}:${index}`;
+    stop();
+  }
+
+  async function play(current, data) {
+    const { turn, sentences } = data.reply;
+    current.held = null;
+    const generation = ++current.generation;
+    const stale = () => talk !== current || current.generation !== generation;
+    let cut = false;
+    let node = null;
+    let finished = null;
+    const playing = {
+      turn,
+      index: -1,
+      stop: () => {
+        cut = true;
+        current.generation++;
+        node?.stop();
+        finished?.();
+      },
+    };
+    current.playing = playing;
+    current.view.values(data.values);
+    if (data.ended) current.over = data.ended;
+
+    const load = (index) =>
+      request("/speak", { body: { session: current.session, turn, index } })
+        .then((r) => r.arrayBuffer())
+        .then((bytes) => current.context.decodeAudioData(bytes));
+    let next = sentences.length ? load(0) : null;
+    let line = null;
+    for (let index = 0; index < sentences.length; index++) {
+      let buffer = null;
+      try {
+        buffer = await next;
+      } catch (e) {
+        if (stale()) return;
+        if (e.status === 410) break;
+      }
+      if (stale()) return;
+      next = index + 1 < sentences.length ? load(index + 1) : null;
+      next?.catch(() => {});
+      playing.index = index;
+      current.view.state("speaking");
+      // napisy idą z głosem, więc przerwana wypowiedź pokazuje tylko to, co padło
+      if (line) line.textContent += ` ${sentences[index]}`;
+      else line = current.view.caption("agent", sentences[index]);
+      current.view.scroll();
+      if (buffer) {
+        node = current.context.createBufferSource();
+        node.buffer = buffer;
+        node.connect(current.context.destination);
+        await new Promise((resolve) => {
+          finished = resolve;
+          node.onended = resolve;
+          node.start();
+        });
+      }
+      if (cut || stale()) return;
+    }
+    current.playing = null;
+    current.idleSince = Date.now();
+    if (current.over) return close(current, current.over);
+    current.view.state(current.listener.active ? "hearing" : current.busy ? "thinking" : "listening");
+  }
+
+  async function say(current, wav) {
+    current.view.state("thinking");
+    const held = current.held;
+    current.held = null;
+    let heard = current.heard;
+    if (held) heard = `${held.reply.turn}:-1`;
+    current.heard = "";
+    current.busy++;
+    try {
+      const found = await retried(current, () =>
+        json("/hear", { raw: wav.slice(0), extra: { "X-Talk-Session": current.session, ...(heard ? { "X-Talk-Heard": heard } : {}) } }),
+      );
+      if (talk !== current) return;
+      if (!found.heard) {
+        current.view.note(t("not_heard"));
+        if (!current.playing) current.view.state("listening");
+        return;
+      }
+      current.view.caption("guest", found.heard);
+      await answer(current);
+    } catch (e) {
+      lost(current, e);
+    } finally {
+      current.busy--;
+    }
+  }
+
+  async function answer(current) {
+    if (talk !== current || current.over) return;
+    const asked = ++current.asked;
+    current.busy++;
+    try {
+      const data = await retried(current, () => json("/reply", { body: { session: current.session } }));
+      if (talk !== current || current.asked !== asked) return;
+      if (!data.reply) {
+        current.view.state(current.listener.active ? "hearing" : "listening");
+        return;
+      }
+      if (current.listener.active && !data.ended) {
+        current.held = data; // gość właśnie mówi: nie wchodzimy mu w słowo
+        return;
+      }
+      if (current.playing) interrupt(current);
+      void play(current, data);
+    } catch (e) {
+      lost(current, e);
+    } finally {
+      current.busy--;
+    }
+  }
+
+  async function retried(current, call) {
+    try {
+      return await call();
+    } catch (e) {
+      if (e instanceof HttpError && e.status < 500) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (talk !== current) throw e;
+      return call();
+    }
+  }
+
+  function lost(current, error) {
+    if (talk !== current || current.over) return;
+    if (error.status === 410) return close(current, "error");
+    if (error.status === 429) return close(current, "time");
+    const again = el("button", { type: "button", onclick: () => {
+      again.remove();
+      current.view.note("");
+      current.view.state("listening");
+      void answer(current);
+    } }, t("reconnect"));
+    current.view.note(t("offline"));
+    current.view.controls.prepend(again);
+    again.focus();
+  }
+
+  function release(current) {
+    current.timers.forEach(clearTimeout);
+    current.generation++;
+    current.playing?.stop();
+    current.playing = null;
+    current.stream.getTracks().forEach((track) => track.stop());
+    void current.context.close().catch(() => {});
+  }
+
+  function close(current, reason, problem = "") {
+    if (talk !== current) return;
+    talk = null;
+    current.over = reason;
+    release(current);
+    if (gone) return;
+    const restart = el("button", { type: "button", onclick: () => intro() }, t("again"));
+    current.view.state("ended");
+    current.view.note(problem || t(`end_${reason}`));
+    current.view.controls.replaceChildren(restart);
+    restart.focus();
+  }
+
+  function finish(reason, problem) {
+    const current = talk;
+    if (!current) return;
+    if (current.session) void request("/end", { body: { session: current.session }, keepalive: true }).catch(() => {});
+    close(current, reason, problem);
+  }
+
+  const leave = () => talk && finish("guest");
+  const escape = (e) => e.key === "Escape" && talk && finish("guest");
+  window.addEventListener("pagehide", leave);
+  window.addEventListener("keydown", escape);
+
+  // ------------------------------------------------------------ start strony
+
+  const load = async () => {
+    screen(el("p", { class: "tk-muted", role: "status" }, t("loading")));
+    try {
+      info = await json("");
+      texts = TEXTS[info.language] ?? texts;
+      if (info.access === "login") {
+        base = api.replace(/\/public-x\/([^/]+)\/[^/]+$/, "/x/$1/talk");
+        headers = { "X-Talk-Token": token };
+        info = await json("");
+      }
+      content.lang = info.language;
+      const [light, dark] = ACCENTS[info.accent] ?? ACCENTS.indigo;
+      content.style.setProperty("--a", document.documentElement.classList.contains("dark") ? dark : light);
+      if (!info.available) return message(t("unavailable"));
+      intro();
+    } catch (e) {
+      info = null;
+      if (e.status === 401) return message(t("login"), el("p", {}, el("a", { href: "/", class: "link" }, t("login_link"))));
+      message(
+        t(e.status === 404 ? "missing" : "offline"),
+        e.status !== 404 && el("button", { type: "button", onclick: load }, t("retry")),
+      );
+    }
+  };
+  void load();
+
+  return () => {
+    gone = true;
+    leave();
+    window.removeEventListener("pagehide", leave);
+    window.removeEventListener("keydown", escape);
+    element.replaceChildren();
+  };
+}

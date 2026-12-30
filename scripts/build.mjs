@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Buduje web/index.js. React, router i kontrolki daje XBPM (window.XBPM), więc nie trafiają do paczki.
+// Buduje web/index.js (ekrany w XBPM) oraz web/public.js i web/worklet.js (strona rozmowy, bez Reacta).
+// React, router i kontrolki daje XBPM (window.XBPM), więc nie trafiają do paczki.
 import * as esbuild from "esbuild";
 
 const HOST = {
@@ -28,3 +29,6 @@ await esbuild.build({
   define: { "process.env.NODE_ENV": '"production"' },
   plugins: [host],
 });
+
+for (const [entry, outfile] of [["web-src/public/index.js", "web/public.js"], ["web-src/public/worklet.js", "web/worklet.js"]])
+  await esbuild.build({ entryPoints: [entry], outfile, bundle: true, format: "esm", minify: true, legalComments: "eof" });

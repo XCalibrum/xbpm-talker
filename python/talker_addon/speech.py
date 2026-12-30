@@ -2,7 +2,7 @@
 """Głos i słuch trybu lokalnego: instalacja na żądanie i synteza mowy.
 
 - Supertonic 3 (10 głosów) przez ``sherpa-onnx``, w procesie XBPM.
-- Parakeet TDT 0.6B v3 przez ``onnx-asr``, w procesie XBPM (słuchanie, od etapu strony rozmowy).
+- Parakeet TDT 0.6B v3 przez ``onnx-asr``, w procesie XBPM (słuchanie, polski i angielski).
 - Piper (GPL) jako osobny program: serwer HTTP instalowany przyciskiem i uruchamiany przez dodatek albo własny serwer
   pod podanym adresem. Dodatek go nie importuje i nie ma go w paczce.
 
@@ -111,7 +111,12 @@ def wav_bytes(samples: Any, rate: int) -> bytes:
     return out.getvalue()
 
 
-Synthesizer = Callable[[str, int, float], bytes]
+Synthesizer = Callable[[str, int, float, str], bytes]
+#: (surowy dźwięk 16 kHz mono 16 bit, język) -> tekst
+Recognizer = Callable[[bytes, str], str]
+HEAR_RATE = 16_000
+MAX_HEAR_SECONDS = 30
+MAX_HEAR_BYTES = 44 + MAX_HEAR_SECONDS * HEAR_RATE * 2 + 4096
 
 
 def _load_supertonic(site: Path, model: Path) -> Synthesizer:
@@ -134,12 +139,12 @@ def _load_supertonic(site: Path, model: Path) -> Synthesizer:
     )
     engine = sherpa.OfflineTts(config)
 
-    def synthesize(text: str, voice: int, speed: float) -> bytes:
+    def synthesize(text: str, voice: int, speed: float, language: str) -> bytes:
         options = sherpa.GenerationConfig()
         options.sid = voice
         options.speed = speed
         options.num_steps = SUPERTONIC_STEPS
-        options.extra = {"lang": "pl"}
+        options.extra = {"lang": language}
         audio = engine.generate(text, options)
         if not len(audio.samples):
             raise _fail("synthesis", "Nie udało się wygenerować głosu (szczegóły w logu serwera).", 502)
@@ -152,7 +157,29 @@ def _load_parakeet(site: Path, model: Path) -> Any:
     """Wczytuje model, a gdy katalogu jeszcze nie ma, pobiera go."""
     _use(site)
     onnx_asr = importlib.import_module("onnx_asr")
-    return onnx_asr.load_model(PARAKEET_MODEL, model, quantization="int8")
+    loaded = onnx_asr.load_model(PARAKEET_MODEL, model, quantization="int8")
+    numpy = importlib.import_module("numpy")
+
+    def recognize(frames: bytes, language: str) -> str:
+        samples = numpy.frombuffer(frames, dtype="<i2").astype("float32") / 32768.0
+        return str(loaded.recognize(samples, sample_rate=HEAR_RATE, language=language))
+
+    return recognize
+
+
+def wav_frames(data: bytes) -> bytes:
+    """Próbki z pliku WAV od przeglądarki: tylko 16 kHz, mono, 16 bit, najwyżej ``MAX_HEAR_SECONDS``."""
+    bad = _fail("audio", "Nie udało się odczytać nagrania.")
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (1, 2, HEAR_RATE):
+                raise bad
+            frames = w.readframes(MAX_HEAR_SECONDS * HEAR_RATE + 1)
+    except (wave.Error, EOFError):
+        raise bad from None
+    if len(frames) > MAX_HEAR_SECONDS * HEAR_RATE * 2:
+        raise _fail("audio", "Wypowiedź jest za długa.")
+    return frames
 
 
 class Speech:
@@ -163,7 +190,7 @@ class Speech:
         pip: Callable[[Path, tuple[str, ...], Path], None] = _pip,
         download: Callable[[str, Path, str], None] = _download,
         load_supertonic: Callable[[Path, Path], Synthesizer] = _load_supertonic,
-        load_parakeet: Callable[[Path, Path], Any] = _load_parakeet,
+        load_parakeet: Callable[[Path, Path], Recognizer] = _load_parakeet,
     ) -> None:
         self.root = root
         self.offline = root / "offline"
@@ -173,6 +200,8 @@ class Speech:
         self._load_supertonic = load_supertonic
         self._load_parakeet = load_parakeet
         self._supertonic: Synthesizer | None = None
+        self._recognizer: Recognizer | None = None
+        self._ear = asyncio.Lock()
         self._jobs: dict[str, asyncio.Task[None]] = {}
         self._errors: dict[str, str] = {}
         self._lock = asyncio.Lock()
@@ -296,6 +325,8 @@ class Speech:
             (self.root / f"{component}.installed").unlink(missing_ok=True)
             if component == "supertonic":
                 self._supertonic = None
+            if component == "parakeet":
+                self._recognizer = None
             if component == "piper":
                 self.stop()
             folder = self.voices_dir if component == "piper" else self.root / component
@@ -413,18 +444,20 @@ class Speech:
             return self.installed("piper") or (piper.get("source") == "server" and bool(piper.get("url")))
         return self.installed("supertonic")
 
-    def _speak(self, text: str, voice: int, speed: float) -> bytes:
+    def _speak(self, text: str, voice: int, speed: float, language: str) -> bytes:
         if self._supertonic is None:
             self._supertonic = self._load_supertonic(self.root / "site-sherpa", self.root / "supertonic")
-        return self._supertonic(text, voice, speed)
+        return self._supertonic(text, voice, speed, language)
 
     async def say(
-        self, text: str, voice: str, *, speed: float, hour_style: str, piper: dict[str, str]
+        self, text: str, voice: str, *, speed: float, hour_style: str, piper: dict[str, str], language: str = "pl"
     ) -> tuple[str, bytes]:
         """Jedyna droga do syntezy. Zwraca to, co zostało przeczytane (liczby słowami), i nagranie WAV."""
         if voice not in VOICES:
             raise _fail("voice", "Nie ma takiego głosu.")
-        read = spoken(text, hour_style)
+        if voice.startswith("piper:") and language != "pl":
+            raise _fail("voice", "Głosy Pipera są tylko polskie. Wybierz głos Supertonic.")
+        read = spoken(text, hour_style, language)
         if not read:
             raise _fail("empty", "Nie ma czego przeczytać.")
         kind, name = voice.split(":", 1)
@@ -433,4 +466,20 @@ class Speech:
         if not self.installed("supertonic"):
             raise _fail("missing", "Supertonic nie jest zainstalowany. Zrób to w Ustawieniach, zakładka Dodatki.", 409)
         async with self._lock:  # jeden model w pamięci, nagrania po kolei
-            return read, await asyncio.to_thread(self._speak, read, int(name), speed)
+            return read, await asyncio.to_thread(self._speak, read, int(name), speed, language)
+
+    # ------------------------------------------------------------ słuchanie
+
+    def _hear(self, frames: bytes, language: str) -> str:
+        if self._recognizer is None:
+            self._recognizer = self._load_parakeet(self.root / "site-asr", self.root / "parakeet")
+        return self._recognizer(frames, language)
+
+    async def hear(self, audio: bytes, language: str) -> str:
+        """Tekst z nagrania. Nagranie żyje tylko w pamięci, nie trafia na dysk."""
+        if not self.installed("parakeet"):
+            raise _fail("missing", "Rozpoznawanie mowy nie jest zainstalowane.", 409)
+        frames = wav_frames(audio)
+        async with self._ear:
+            text = await asyncio.to_thread(self._hear, frames, language)
+        return text.strip()

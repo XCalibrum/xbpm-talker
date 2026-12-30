@@ -52,7 +52,7 @@ export function ConversationList() {
               to={`${HOME}/${c.id}`}
               mark={<TileIcon icon={AudioLines} />}
               title={c.name}
-              subtitle={`${t(c.mode)} · ${t("fields_count").replace("{count}", c.fields)}`}
+              subtitle={`${t(`language_${c.language}`)} · ${t("fields_count").replace("{count}", c.fields)}`}
               action={
                 c.can_edit ? (
                   <TileActions

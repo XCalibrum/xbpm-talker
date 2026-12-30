@@ -7,11 +7,12 @@ Sekretów tu nie ma: ustawienia pamiętają tylko identyfikator poświadczenia.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,21 @@ CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, visibility TEXT NOT NULL DEFAULT 'private',
     data TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS links (
+    conversation_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (
+    key_hash TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, address TEXT NOT NULL, started REAL NOT NULL,
+    seen REAL NOT NULL, ended REAL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_conversation ON sessions (conversation_id, started);
 """
+
+
+#: rozmowa bez znaku życia tyle sekund nie zajmuje już miejsca w limicie rozmów naraz
+IDLE_SECONDS = 180
+
+
+def digest(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
 
 
 class Store:
@@ -86,6 +101,113 @@ class Store:
     def delete(self, ident: str) -> None:
         with self._db() as db:
             db.execute("DELETE FROM conversations WHERE id = ?", (ident,))
+            db.execute("DELETE FROM links WHERE conversation_id = ?", (ident,))
+            db.execute("DELETE FROM sessions WHERE conversation_id = ?", (ident,))
+
+    # ------------------------------------------------------------ linki
+    # W bazie jest tylko skrót: link widać raz, przy utworzeniu.
+
+    def set_link(self, ident: str, token: str) -> None:
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO links (conversation_id, token_hash, created) VALUES (?, ?, ?) ON CONFLICT"
+                "(conversation_id) DO UPDATE SET token_hash = excluded.token_hash, created = excluded.created",
+                (ident, digest(token), time.time()),
+            )
+
+    def drop_link(self, ident: str) -> None:
+        with self._db() as db:
+            db.execute("DELETE FROM links WHERE conversation_id = ?", (ident,))
+            db.execute(
+                "UPDATE sessions SET ended = ? WHERE conversation_id = ? AND ended IS NULL", (time.time(), ident)
+            )
+
+    def has_link(self, ident: str) -> bool:
+        with self._db() as db:
+            return db.execute("SELECT 1 FROM links WHERE conversation_id = ?", (ident,)).fetchone() is not None
+
+    def by_token(self, token: str) -> dict[str, Any] | None:
+        with self._db() as db:
+            row = db.execute(
+                "SELECT c.* FROM links l JOIN conversations c ON c.id = l.conversation_id WHERE l.token_hash = ?",
+                (digest(token),),
+            ).fetchone()
+        return self._row(row) if row else None
+
+    # ------------------------------------------------------------ rozmowy gości
+    # Stan trwającej rozmowy jest w bazie, więc oba węzły XBPM widzą to samo. Dźwięku nie zapisujemy.
+
+    def start_session(
+        self,
+        key: str,
+        conversation_id: str,
+        address: str,
+        data: dict[str, Any],
+        *,
+        starts_per_hour: int,
+        max_parallel: int,
+        seconds_per_day: int,
+        keep_days: int,
+    ) -> str:
+        """Zakłada rozmowę, jeśli limity pozwalają. Oddaje ``""`` albo nazwę przekroczonego limitu."""
+        now = time.time()
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "DELETE FROM sessions WHERE conversation_id = ? AND started < ?",
+                (conversation_id, now - keep_days * 86400),
+            )
+            count = db.execute(
+                "SELECT COUNT(*) FROM sessions WHERE conversation_id = ? AND address = ? AND started > ?",
+                (conversation_id, address, now - 3600),
+            ).fetchone()[0]
+            if count >= starts_per_hour:
+                return "starts"
+            count = db.execute(
+                "SELECT COUNT(*) FROM sessions WHERE conversation_id = ? AND ended IS NULL AND seen > ?",
+                (conversation_id, now - IDLE_SECONDS),
+            ).fetchone()[0]
+            if count >= max_parallel:
+                return "parallel"
+            used = db.execute(
+                "SELECT COALESCE(SUM(COALESCE(ended, seen) - started), 0) FROM sessions "
+                "WHERE conversation_id = ? AND started > ?",
+                (conversation_id, now - 86400),
+            ).fetchone()[0]
+            if used >= seconds_per_day:
+                return "day"
+            db.execute(
+                "INSERT INTO sessions (key_hash, conversation_id, address, started, seen, data) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (digest(key), conversation_id, address, now, now, json.dumps(data, ensure_ascii=False)),
+            )
+        return ""
+
+    def session(self, key: str, conversation_id: str) -> dict[str, Any] | None:
+        with self._db() as db:
+            row = db.execute(
+                "SELECT * FROM sessions WHERE key_hash = ? AND conversation_id = ?", (digest(key), conversation_id)
+            ).fetchone()
+        if not row:
+            return None
+        return {**json.loads(row["data"]), "started": row["started"], "seen": row["seen"], "ended": row["ended"]}
+
+    def update_session(
+        self, key: str, change: Callable[[dict[str, Any]], Any], *, end: bool = False
+    ) -> tuple[dict[str, Any], Any]:
+        """Odczyt, zmiana i zapis w jednej transakcji. Zwraca stan po zmianie i wynik ``change``."""
+        now = time.time()
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM sessions WHERE key_hash = ?", (digest(key),)).fetchone()
+            data = json.loads(row["data"])
+            result = change(data)
+            ended = row["ended"] or (now if end or data.get("reason") else None)
+            db.execute(
+                "UPDATE sessions SET data = ?, seen = ?, ended = ? WHERE key_hash = ?",
+                (json.dumps(data, ensure_ascii=False), now if not row["ended"] else row["seen"], ended, digest(key)),
+            )
+        return data, result
 
     def settings(self) -> dict[str, Any]:
         with self._db() as db:

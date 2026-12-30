@@ -41,7 +41,7 @@ def _fake_engines(router: Any, said: list[tuple[str, int, float]]) -> None:
             packed.add(source, "sherpa-onnx-supertonic-3-tts-int8-2026-05-11")
 
     def load(_site: Path, _model: Path) -> Any:
-        def synthesize(text: str, voice: int, speed: float) -> bytes:
+        def synthesize(text: str, voice: int, speed: float, language: str) -> bytes:
             said.append((text, voice, speed))
             return b"RIFF-udawane"
 
@@ -73,7 +73,7 @@ async def test_conversations_crud(client: Any, settings: Any, tmp_path: Path) ->
 
     listed = (await client.get("/api/x/talker/conversations?q=wizyt")).json()
     assert listed["total"] == 1
-    assert listed["items"][0]["mode"] == "local"
+    assert listed["items"][0]["language"] == "pl"
 
     renamed = created.json()["fields"]
     renamed[0]["name"] = "Klient"
@@ -93,7 +93,8 @@ async def test_conversations_crud(client: Any, settings: Any, tmp_path: Path) ->
     [
         {"name": ""},
         {"voice": "obcy:1"},
-        {"language": "en"},
+        {"language": "de"},
+        {"language": "en", "voice": "piper:pl_PL-gosia-medium"},
         {"fields": [{"name": "Wybór", "type": "choice", "options": ["jedna"]}]},
         {"processes": [{"id": "nie-ma-takiego"}]},
         {"limits": {"max_minutes": 1000}},

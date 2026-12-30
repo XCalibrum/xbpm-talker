@@ -42,7 +42,7 @@ export function Captioned({ text, children }) {
 }
 
 /** Odsłuch: serwer zapisuje liczby słowami i oddaje nagranie. Gra przez Web Audio. */
-export function Preview({ text, voice, speed = 1, label }) {
+export function Preview({ text, voice, speed = 1, label, language = "pl" }) {
   const t = useTexts();
   const { Alert, Button, ProgressIndicator } = ui;
   const [busy, setBusy] = useState(false);
@@ -58,7 +58,7 @@ export function Preview({ text, voice, speed = 1, label }) {
       // kontekst powstaje od razu po kliknięciu, inaczej przeglądarka go wstrzyma
       context.current ??= new AudioContext();
       await context.current.resume();
-      const found = await api("/x/talker/preview", { method: "POST", body: { text: text.slice(0, 600), voice, speed } });
+      const found = await api("/x/talker/preview", { method: "POST", body: { text: text.slice(0, 600), voice, speed, language } });
       const bytes = Uint8Array.from(atob(found.audio), (c) => c.charCodeAt(0));
       const buffer = await context.current.decodeAudioData(bytes.buffer);
       source.current?.stop();
@@ -91,14 +91,14 @@ export function Preview({ text, voice, speed = 1, label }) {
 }
 
 /** Jak agent przeczyta tekst, odświeżane chwilę po pisaniu. */
-export function Spoken({ text }) {
+export function Spoken({ text, language = "pl" }) {
   const t = useTexts();
   const [said, setSaid] = useState("");
   useEffect(() => {
     let current = true;
     const wait = setTimeout(() => {
       if (!text.trim()) return setSaid("");
-      api("/x/talker/spoken", { method: "POST", body: { text: text.slice(0, 600) } }).then(
+      api("/x/talker/spoken", { method: "POST", body: { text: text.slice(0, 600), language } }).then(
         (r) => current && setSaid(r.text),
         () => current && setSaid(""),
       );
@@ -107,7 +107,7 @@ export function Spoken({ text }) {
       current = false;
       clearTimeout(wait);
     };
-  }, [text]);
+  }, [text, language]);
   // bez liczb tekst się nie zmienia, więc nie ma czego pokazywać
   if (!said || !/\d/.test(text)) return null;
   return (
