@@ -6,6 +6,7 @@ Uruchomienie jak w ``test_in_xbpm.py`` (z katalogu ``backend`` XBPM, po ``npm ru
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import sqlite3
@@ -263,6 +264,35 @@ async def test_interrupted_and_broken_turns(client: Any, settings: Any, tmp_path
         f"{base}/hear", content=wav(), headers={"Content-Type": "audio/wav", "X-Talk-Session": "a" * 43}
     )
     assert unknown.status_code == 410
+
+
+async def test_one_question_to_the_model_per_utterance(client: Any, settings: Any, tmp_path: Path) -> None:
+    fake, ident, token = await setup(client, settings, tmp_path)
+    base = f"/api/public-x/talker/{token}"
+    session = (await start(client, base))["session"]
+    fake.heard = ["Jan.", "Jeszcze."]
+    release = asyncio.Event()
+    calls = []
+
+    async def slow(prompt: str, **_: Any) -> str:
+        calls.append(prompt)
+        await release.wait()
+        return '{"say": "Dobrze.", "fields": {}}'
+
+    fake.router.talk.host.ask_ai = slow
+    headers = {"Content-Type": "audio/wav", "X-Talk-Session": session}
+    assert (await client.post(f"{base}/hear", content=wav(), headers=headers)).status_code == 200
+    first = asyncio.create_task(client.post(f"{base}/reply", json={"session": session}))
+    while not calls:
+        await asyncio.sleep(0.01)
+    second = await client.post(f"{base}/reply", json={"session": session})
+    assert second.json()["reply"] is None and len(calls) == 1
+    release.set()
+    assert (await first).json()["reply"]["sentences"] == ["Dobrze."]
+
+    # skasowana rozmowa nie kończy się błędem serwera
+    assert (await client.delete(f"/api/x/talker/conversations/{ident}")).status_code == 204
+    assert (await client.post(f"{base}/hear", content=wav(), headers=headers)).status_code == 404
 
 
 async def test_director_failures_end_the_conversation(client: Any, settings: Any, tmp_path: Path) -> None:

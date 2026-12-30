@@ -192,17 +192,18 @@ class Store:
             return None
         return {**json.loads(row["data"]), "started": row["started"], "seen": row["seen"], "ended": row["ended"]}
 
-    def update_session(
-        self, key: str, change: Callable[[dict[str, Any]], Any], *, end: bool = False
-    ) -> tuple[dict[str, Any], Any]:
-        """Odczyt, zmiana i zapis w jednej transakcji. Zwraca stan po zmianie i wynik ``change``."""
+    def update_session(self, key: str, change: Callable[[dict[str, Any]], Any]) -> tuple[dict[str, Any], Any]:
+        """Odczyt, zmiana i zapis w jednej transakcji. Zwraca stan po zmianie i wynik ``change``. Rozmowa z powodem
+        końca (``reason``) zostaje zamknięta. ``LookupError``, gdy rozmowy już nie ma."""
         now = time.time()
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM sessions WHERE key_hash = ?", (digest(key),)).fetchone()
+            if not row:
+                raise LookupError("session")
             data = json.loads(row["data"])
             result = change(data)
-            ended = row["ended"] or (now if end or data.get("reason") else None)
+            ended = row["ended"] or (now if data.get("reason") else None)
             db.execute(
                 "UPDATE sessions SET data = ?, seen = ?, ended = ? WHERE key_hash = ?",
                 (json.dumps(data, ensure_ascii=False), now if not row["ended"] else row["seen"], ended, digest(key)),

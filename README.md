@@ -7,14 +7,24 @@ Add-on for XBPM: voice conversations with an agent. Work in progress.
 ## What works
 
 - List of conversations (tiles and table, search, pages) and sharing.
-- Conversation editor: goal, what the agent should find out, what must not be said, greeting, voice with preview,
-  style, look of the page, processes used during the conversation, limits.
-- Add-on settings: voice mode (local or OpenAI), model downloads, default voice, Piper, director, limits.
-- Everything the agent reads aloud is written out in Polish words with inflection: numbers, dates, hours, amounts and
-  identifiers. Fields and captions keep digits. The conversation language is Polish.
+- Conversation editor: language (Polish or English), goal, what the agent should find out, what must not be said,
+  greeting, voice with preview, style, look of the page, link, limits.
+- Conversation page from a link: consent, read only form, live captions, turn taking with the option to interrupt
+  the agent, end at any time. The link works for anyone who has it or only for signed in users, optionally also
+  through the XBPM bridge.
+- A conversation director fills the fields and asks follow up questions. It has no tools and no company data, and
+  the server checks every value.
+- Server side limits: conversation length, conversations at once, starts per address, minutes per day.
+- Everything the agent reads aloud is written out in words (Polish with inflection, or English): numbers, dates,
+  hours, amounts and identifiers. Fields and captions keep digits.
 
-Not there yet: the conversation page, the director and starting a process afterwards. The OpenAI mode only has
-settings so far and was not tried with a real key.
+Not there yet: processes during and after the conversation, the full safeguards and the conversation log.
+
+## Privacy
+
+Recordings are not stored. The guest's voice stays on the XBPM server and the transcript is read by the director
+model (it may run at an external provider, which the page says before the start). The transcript stays in the add-on
+database for the configured number of days. The browser microphone needs https or localhost.
 
 ## Voices in the local mode
 

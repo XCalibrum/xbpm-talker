@@ -33,6 +33,8 @@ from talker_addon.store import Store
 log = logging.getLogger("abpm.talker")
 
 MAX_TURNS = 80
+#: ile nagrań przyjmiemy w jednej rozmowie (rozpoznawanie obciąża serwer)
+MAX_RECORDINGS = 150
 MAX_HEARD_TEXT = 1000
 MAX_FAILURES = 3
 DIRECTOR_TIMEOUT = 45.0
@@ -101,6 +103,12 @@ class Talk:
         if state["ended"] and not (ended_ok and time.time() - state["ended"] < GOODBYE_SECONDS):
             raise self.fail("Ta rozmowa się już skończyła.", 410)
         return state
+
+    def update(self, key: str, change: Callable[[dict[str, Any]], Any]) -> tuple[dict[str, Any], Any]:
+        try:
+            return self.store.update_session(key, change)
+        except LookupError:  # rozmowę usunięto w trakcie żądania
+            raise self.fail("Ta rozmowa już nie istnieje.", 410) from None
 
     async def audit(self, action: str, conversation_id: str, data: dict[str, Any]) -> None:
         async with self.host.session() as s:
@@ -179,7 +187,7 @@ class Talk:
             data["spoken"] += 1
             return data["spoken"] <= total * 3
 
-        if not self.store.update_session(body.session, count)[1]:
+        if not self.update(body.session, count)[1]:
             raise self.fail("Zbyt wiele powtórzeń.", 429)
         settings = self.settings()
         voice, speed = self.voice(conversation), conversation["speed"]
@@ -200,8 +208,13 @@ class Talk:
 
     async def hear(self, conversation: dict[str, Any], key: str, audio: bytes, heard: str) -> dict[str, Any]:
         """``heard``: „tura:zdanie”, gdy gość przerwał agentowi. Reszty wypowiedzi nie słyszał."""
-        state = self.state(conversation, key)
-        if len(state["transcript"]) >= MAX_TURNS * 2:
+        self.state(conversation, key)
+
+        def record(data: dict[str, Any]) -> bool:
+            data["recordings"] = data.get("recordings", 0) + 1
+            return data["recordings"] <= MAX_RECORDINGS and len(data["transcript"]) < MAX_TURNS * 2
+
+        if not self.update(key, record)[1]:
             raise self.fail("Rozmowa jest za długa.", 429)
         text = (await self.speech.hear(audio, conversation["language"]))[:MAX_HEARD_TEXT]
 
@@ -222,7 +235,7 @@ class Talk:
                 transcript.append({"who": "guest", "text": text})
             data["seq"] += 1
 
-        self.store.update_session(key, add)
+        self.update(key, add)
         return {"heard": text}
 
     async def reply(self, conversation: dict[str, Any], key: str) -> dict[str, Any]:
@@ -232,10 +245,19 @@ class Talk:
         out_of_time = time.time() - state["started"] >= self.limits(conversation)["max_minutes"] * 60
         answer: dict[str, Any] | None = None
         final = ""
+        nothing = {"reply": None, "values": state["values"], "ended": ""}
+
+        def claim(data: dict[str, Any]) -> bool:
+            """Na jedną wypowiedź gościa model pytamy raz, także gdy przyjdzie wiele żądań naraz."""
+            if data.get("asked") == data["seq"]:
+                return False
+            data["asked"] = data["seq"]
+            return True
+
         if out_of_time or len(transcript) >= MAX_TURNS * 2 - 1:
             final = "time"
-        elif transcript[-1]["who"] != "guest":
-            return {"reply": None, "values": state["values"], "ended": ""}
+        elif transcript[-1]["who"] != "guest" or not self.update(key, claim)[1]:
+            return nothing
         else:
             chosen = self.settings().director
             try:
@@ -272,7 +294,7 @@ class Talk:
                 data["reason"] = answer["end"]
             return self.say(data, answer["say"])
 
-        state, turn = self.store.update_session(key, add)
+        state, turn = self.update(key, add)
         if turn is None:
             return {"reply": None, "values": state["values"], "ended": ""}
         if state["reason"]:
@@ -283,7 +305,7 @@ class Talk:
         state = self.store.session(key, conversation["id"])
         if state is None or state["ended"]:
             return
-        self.store.update_session(key, lambda data: data.update(reason="guest"))
+        self.update(key, lambda data: data.update(reason="guest"))
         await self.audit("guest_talk_end", conversation["id"], {"reason": "guest"})
 
 
