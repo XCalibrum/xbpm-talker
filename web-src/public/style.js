@@ -30,7 +30,12 @@ export const CSS = `
 .tk .tk-orb[data-state=speaking]{background:rgb(var(--a));color:rgb(var(--surface,255 255 255));animation:tk-pulse 1.1s ease-in-out infinite}
 .tk .tk-orb[data-state=hearing]{background:rgb(var(--a) / .4)}
 .tk .tk-orb[data-state=ended]{border-color:rgb(var(--border,218 220 224));background:transparent;color:rgb(var(--muted,95 99 104))}
+.tk .tk-orb[data-state=checking]{border-style:dotted;animation:tk-spin 3s linear infinite}
 .tk .tk-state{font-weight:600}
+.tk .tk-gate{display:flex;flex-direction:column;gap:.75rem}
+.tk .tk-gate label{display:flex;flex-direction:column;gap:.25rem}
+.tk .tk-gate input{font:inherit;color:inherit;width:100%;box-sizing:border-box;min-height:2.75rem;padding:.5rem .7rem;border-radius:.5rem;border:1px solid rgb(var(--field,118 124 130));background:rgb(var(--surface,255 255 255))}
+.tk .tk-row{display:flex;flex-wrap:wrap;gap:.5rem}
 .tk .tk-log{display:flex;flex-direction:column;gap:.5rem;max-height:14rem;overflow-y:auto;margin:0;padding:0;list-style:none}
 .tk .tk-log li{border-radius:.6rem;padding:.4rem .7rem;background:rgb(var(--raised,241 243 244));align-self:flex-start;max-width:90%}
 .tk .tk-log li[data-who=guest]{align-self:flex-end;background:rgb(var(--a) / .14)}

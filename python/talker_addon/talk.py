@@ -24,7 +24,8 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from talker_addon import director
+from talker_addon import director, guard
+from talker_addon import lookup as lookups
 from talker_addon.model import Settings
 from talker_addon.sentences import sentences
 from talker_addon.speech import DEFAULT_VOICE, MAX_HEAR_BYTES, Speech
@@ -55,6 +56,20 @@ class SessionIn(BaseModel):
     session: str = Field(min_length=20, max_length=100)
 
 
+#: źródło informacji: (to, co widzi model, wpis w rozmowie, proces)
+Source = tuple[dict[str, Any], dict[str, Any], dict[str, Any]]
+
+
+class CodeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=1, max_length=320)
+
+
+class LoginIn(CodeIn):
+    code: str = Field(min_length=1, max_length=40)
+
+
 class SpeakIn(SessionIn):
     turn: int = Field(ge=0, le=1000)
     index: int = Field(ge=0, le=100)
@@ -73,11 +88,20 @@ class Talk:
     def fail(self, message: str, status: int) -> DomainError:
         return self.host.error(message, status)
 
-    def voice(self, conversation: dict[str, Any]) -> str:
+    def voice(self, conversation: dict[str, Any], language: str = "") -> str:
         voice = conversation["voice"] or self.settings().voice
-        if conversation["language"] != "pl" and voice.startswith("piper:"):
+        if (language or conversation["language"]) != "pl" and voice.startswith("piper:"):
             return DEFAULT_VOICE
         return voice
+
+    def language(self, conversation: dict[str, Any], accept: str) -> str:
+        """Język gościa z przeglądarki, gdy jest obsługiwany i ma czym mówić, inaczej język rozmowy."""
+        found = director.pick_language(accept, conversation["language"])
+        if found != conversation["language"] and not self.speech.ready(
+            self.voice(conversation, found), self.settings().piper.model_dump()
+        ):
+            return conversation["language"]
+        return found
 
     def limits(self, conversation: dict[str, Any]) -> dict[str, int]:
         own = conversation.get("limits") or {}
@@ -94,11 +118,15 @@ class Talk:
         row = self.store.by_token(token)
         if row is None:
             raise self.fail("Nie ma takiej strony.", 404)
-        return {"language": "pl", "access": "link", **row}
+        return {"language": "pl", "access": "link", "lookup_timeout": 45, "lookup_fallback": "", **row}
 
     def state(self, conversation: dict[str, Any], key: str, *, ended_ok: bool = False) -> dict[str, Any]:
         state = self.store.session(key, conversation["id"])
         if state is None:
+            raise self.fail("Ta rozmowa już nie istnieje.", 410)
+        # rozmowa gościa należy do niego, a po zmianie dostępu stare rozmowy bez logowania się kończą
+        visitor = conversation.get("visitor")
+        if state.get("guest", "") != (visitor["id"] if visitor else ""):
             raise self.fail("Ta rozmowa już nie istnieje.", 410)
         if state["ended"] and not (ended_ok and time.time() - state["ended"] < GOODBYE_SECONDS):
             raise self.fail("Ta rozmowa się już skończyła.", 410)
@@ -119,13 +147,25 @@ class Talk:
 
     def info(self, conversation: dict[str, Any]) -> dict[str, Any]:
         """Tylko to, co gość ma zobaczyć: bez celu, zakazów, stylu, wskazówek i procesów."""
-        if conversation.get("locked"):  # niezalogowany przy rozmowie dla zalogowanych
-            return {"access": "login", "language": conversation["language"]}
+        language = conversation.get("guest_language") or conversation["language"]
         page = conversation["page"]
+        if conversation.get("locked"):
+            if conversation["access"] != "guest":  # niezalogowany przy rozmowie dla zalogowanych
+                return {"access": "login", "language": language}
+            return {
+                "access": "guest",
+                "needs_guest": True,
+                "language": language,
+                "title": page["title"] or conversation["name"],
+                "accent": page["accent"],
+                "can_send": conversation.get("can_send", False),
+            }
         limits = self.limits(conversation)
+        visitor = conversation.get("visitor")
         return {
             "access": conversation["access"],
-            "language": conversation["language"],
+            "language": language,
+            **({"guest": {"email": visitor["email"]}} if visitor else {}),
             "title": page["title"] or conversation["name"],
             "intro": page["intro"],
             "accent": page["accent"],
@@ -146,8 +186,22 @@ class Talk:
 
     def say(self, state: dict[str, Any], text: str) -> int:
         parts = sentences(text)
-        state["transcript"].append({"who": "agent", "text": text, "sentences": parts})
+        state["transcript"].append({"who": "agent", "text": " ".join(parts), "sentences": parts})
         return len(state["transcript"]) - 1
+
+    def screened(self, conversation: dict[str, Any], state: dict[str, Any], text: str) -> tuple[str, bool]:
+        """Strażnik zdań modelu, zanim trafią na stronę i do syntezy. Oddaje tekst i czy coś usunął."""
+        language = state.get("language") or conversation["language"]
+        protected = director.protected(conversation, language)
+        parts = sentences(text)
+        kept = [
+            part
+            for part in parts
+            if not guard.leaks(part, protected) and (state.get("lookups") or not guard.claims(part))
+        ]
+        if len(kept) == len(parts):
+            return text, False
+        return "\n".join(kept) or director.phrase(language, "cannot"), True
 
     async def start(self, conversation: dict[str, Any], address: str) -> dict[str, Any]:
         if self.problems(conversation):
@@ -157,13 +211,27 @@ class Talk:
                 raise self.fail("Rozmowa jest chwilowo niedostępna.", 409)
         limits = self.limits(conversation)
         key = secrets.token_urlsafe(32)
-        greeting = conversation["greeting"].strip() or director.phrase(conversation["language"], "greeting")
-        state: dict[str, Any] = {"transcript": [], "values": {}, "seq": 0, "failures": 0, "spoken": 0, "reason": ""}
-        turn = self.say(state, greeting)
+        language = conversation.get("guest_language") or conversation["language"]
+        visitor = conversation.get("visitor")
+        greeting = conversation["greeting"].strip() if language == conversation["language"] else ""
+        state: dict[str, Any] = {
+            "transcript": [],
+            "values": {},
+            "seq": 0,
+            "failures": 0,
+            "spoken": 0,
+            "reason": "",
+            "language": language,
+            "guest": visitor["id"] if visitor else "",
+            "warned": 0,
+            "lookups": [],
+        }
+        turn = self.say(state, greeting or director.phrase(language, "greeting"))
         refused = self.store.start_session(
             key,
             conversation["id"],
-            address,
+            # goście z kodem mogą wychodzić jednym adresem (most, biuro), więc liczymy osobę
+            f"guest:{visitor['id']}" if visitor else address,
             state,
             starts_per_hour=limits["starts_per_hour"],
             max_parallel=limits["max_parallel"],
@@ -172,11 +240,117 @@ class Talk:
         )
         if refused:
             raise self.fail("Teraz nie można rozpocząć rozmowy. Spróbuj później.", 429)
-        await self.audit("guest_talk_start", conversation["id"], {"language": conversation["language"]})
+        await self.audit("guest_talk_start", conversation["id"], {"language": language, "guest": state["guest"]})
         return {"session": key, "max_seconds": limits["max_minutes"] * 60, **self.reply_of(state, turn)}
+
+    # ------------------------------------------------------------ procesy w trakcie
+
+    async def sources(self, conversation: dict[str, Any]) -> list[Source]:
+        """``(to, co widzi model, wpis rozmowy, proces)``. Prawa właściciela sprawdzane przy każdym pytaniu."""
+        refs = conversation.get("processes") or []
+        if not refs:
+            return []
+        found = []
+        async with self.host.session() as s:
+            actor = await self.host.principal(s, conversation["owner_id"])
+            if actor is None:
+                return []
+            for number, ref in enumerate(refs, 1):
+                try:
+                    process = await self.host.process(s, actor, ref["id"])
+                except DomainError:
+                    continue
+                source = lookups.offered(number, ref, process, conversation.get("visitor"))
+                if source:
+                    found.append((source, ref, process))
+        return found
+
+    async def start_lookup(
+        self,
+        conversation: dict[str, Any],
+        sources: list[Source],
+        wanted: dict[str, Any],
+        ip: str,
+    ) -> dict[str, Any] | None:
+        """Uruchamia proces z parametrami sprawdzonymi przez serwer. ``None``, gdy się nie da."""
+        chosen = next((x for x in sources if x[0]["source"] == wanted["source"]), None)
+        if chosen is None:
+            return None
+        source, ref, process = chosen
+        values = lookups.parameters(ref, process, wanted["params"], conversation.get("visitor"))
+        if values is None:
+            return None
+        try:
+            async with self.host.session() as s:
+                run = await self.host.start_guest_process(
+                    s,
+                    owner_id=conversation["owner_id"],
+                    process_id=ref["id"],
+                    values=values,
+                    label=f"Talker: {conversation['name']}"[:120],
+                    ip=ip or None,
+                )
+        except Exception:  # proces nie może przerwać rozmowy, powód zostaje w logu
+            log.warning("Nie udało się uruchomić procesu w trakcie rozmowy", exc_info=True)
+            return None
+        await self.audit("guest_talk_lookup", conversation["id"], {"process_id": ref["id"], "run_id": run})
+        return {
+            "run": run,
+            "about": source["about"],
+            "say": ref["say"],
+            "deadline": time.time() + conversation["lookup_timeout"],
+        }
+
+    def fallback(self, conversation: dict[str, Any], language: str) -> str:
+        own = conversation.get("lookup_fallback", "").strip()
+        if own and language == conversation["language"]:
+            return own
+        return director.phrase(language, "no_data")
+
+    async def resolve(self, conversation: dict[str, Any], key: str, pending: dict[str, Any]) -> dict[str, Any] | None:
+        """Sprawdza uruchomiony proces. Gdy agent ma coś powiedzieć bez pytania modelu, oddaje gotową odpowiedź."""
+        activity = None
+        try:
+            async with self.host.session() as s:
+                actor = await self.host.principal(s, conversation["owner_id"])
+                if actor is not None:
+                    activity = await self.host.process_activity(s, actor, pending["run"])
+        except DomainError:
+            log.warning("Nie udało się odczytać przebiegu procesu rozmowy", exc_info=True)
+        entry: dict[str, Any] = {"about": pending["about"]}
+        direct = ""
+        if activity and activity["finished"] and activity["status"] == "succeeded":
+            result = lookups.allowed(activity["result"], pending["say"])
+            entry.update({"result": result} if result else {"status": "no data"})
+        elif activity and activity["waiting_for_human"]:
+            entry["status"], direct = "taken over by a person", "handoff"
+        elif activity and not activity["finished"] and time.time() < pending["deadline"]:
+            return None
+        else:
+            entry["status"], direct = "unavailable", "fallback"
+
+        def done(data: dict[str, Any]) -> int | None:
+            if (data.get("pending") or {}).get("run") != pending["run"]:
+                return None  # inne żądanie już to obsłużyło
+            data["pending"] = None
+            data["lookups"].append(entry)
+            data["seq"] += 1
+            if not direct:
+                data["fresh"] = True
+                return None
+            data["asked"] = data["seq"]
+            language = data["language"]
+            text = director.phrase(language, direct) if direct == "handoff" else self.fallback(conversation, language)
+            return self.say(data, text)
+
+        state, turn = self.update(key, done)
+        if turn is None:
+            return None
+        return {**self.reply_of(state, turn), "handoff": direct == "handoff"}
 
     async def speak(self, conversation: dict[str, Any], body: SpeakIn) -> bytes:
         state = self.state(conversation, body.session, ended_ok=True)
+        language = state.get("language") or conversation["language"]
         try:
             sentence = state["transcript"][body.turn]["sentences"][body.index]
         except (IndexError, KeyError):
@@ -190,8 +364,8 @@ class Talk:
         if not self.update(body.session, count)[1]:
             raise self.fail("Zbyt wiele powtórzeń.", 429)
         settings = self.settings()
-        voice, speed = self.voice(conversation), conversation["speed"]
-        cached = (voice, str(speed), settings.hour_style, conversation["language"], sentence)
+        voice, speed = self.voice(conversation, language), conversation["speed"]
+        cached = (voice, str(speed), settings.hour_style, language, sentence)
         if (audio := self._audio.get(cached)) is None:
             _, audio = await self.speech.say(
                 sentence,
@@ -199,7 +373,7 @@ class Talk:
                 speed=speed,
                 hour_style=settings.hour_style,
                 piper=settings.piper.model_dump(),
-                language=conversation["language"],
+                language=language,
             )
             self._audio[cached] = audio
             while len(self._audio) > 32:
@@ -208,7 +382,7 @@ class Talk:
 
     async def hear(self, conversation: dict[str, Any], key: str, audio: bytes, heard: str) -> dict[str, Any]:
         """``heard``: „tura:zdanie”, gdy gość przerwał agentowi. Reszty wypowiedzi nie słyszał."""
-        self.state(conversation, key)
+        language = self.state(conversation, key).get("language") or conversation["language"]
 
         def record(data: dict[str, Any]) -> bool:
             data["recordings"] = data.get("recordings", 0) + 1
@@ -216,7 +390,7 @@ class Talk:
 
         if not self.update(key, record)[1]:
             raise self.fail("Rozmowa jest za długa.", 429)
-        text = (await self.speech.hear(audio, conversation["language"]))[:MAX_HEARD_TEXT]
+        text = (await self.speech.hear(audio, language))[:MAX_HEARD_TEXT]
 
         def add(data: dict[str, Any]) -> None:
             transcript = data["transcript"]
@@ -234,49 +408,81 @@ class Talk:
             else:
                 transcript.append({"who": "guest", "text": text})
             data["seq"] += 1
+            data["warned"] = data.get("warned", 0) + guard.attempt(text)
 
         self.update(key, add)
         return {"heard": text}
 
-    async def reply(self, conversation: dict[str, Any], key: str) -> dict[str, Any]:
+    async def reply(self, conversation: dict[str, Any], key: str, ip: str = "") -> dict[str, Any]:
         state = self.state(conversation, key)
-        language = conversation["language"]
+        if state.get("pending"):
+            direct = await self.resolve(conversation, key, state["pending"])
+            if direct:
+                return direct
+            state = self.state(conversation, key)
+        language = state.get("language") or conversation["language"]
         transcript = state["transcript"]
+        pending = state.get("pending")
         out_of_time = time.time() - state["started"] >= self.limits(conversation)["max_minutes"] * 60
         answer: dict[str, Any] | None = None
+        started = None
         final = ""
-        nothing = {"reply": None, "values": state["values"], "ended": ""}
+        nothing = {"reply": None, "values": state["values"], "ended": "", "checking": bool(pending)}
 
         def claim(data: dict[str, Any]) -> bool:
-            """Na jedną wypowiedź gościa model pytamy raz, także gdy przyjdzie wiele żądań naraz."""
+            """Na jedną wypowiedź gościa (albo wynik procesu) model pytamy raz, także przy wielu żądaniach naraz."""
             if data.get("asked") == data["seq"]:
                 return False
             data["asked"] = data["seq"]
+            data["fresh"] = False
             return True
 
         if out_of_time or len(transcript) >= MAX_TURNS * 2 - 1:
             final = "time"
-        elif transcript[-1]["who"] != "guest" or not self.update(key, claim)[1]:
+        elif state.get("warned", 0) >= 2:
+            final = "abuse"
+        elif (transcript[-1]["who"] != "guest" and not state.get("fresh")) or not self.update(key, claim)[1]:
             return nothing
         else:
+            sources = []
+            if not pending and state.get("asked_lookups", 0) < lookups.MAX_LOOKUPS:
+                sources = await self.sources(conversation)
             chosen = self.settings().director
+            extra = {"effort": "none"} if chosen.no_thinking and chosen.runtime == "openai-compatible" else {}
             try:
                 raw = await asyncio.wait_for(
                     self.host.ask_ai(
-                        director.prompt(conversation, transcript, state["values"], dt.date.today()),
-                        system=director.system_prompt(conversation),
+                        director.prompt(
+                            conversation,
+                            transcript,
+                            state["values"],
+                            dt.date.today(),
+                            [source for source, _, _ in sources],
+                            state.get("lookups"),
+                        ),
+                        system=director.system_prompt(language, state.get("warned", 0) > 0),
                         runtime=chosen.runtime,
                         model=chosen.model,
                         owner_id=conversation["owner_id"],
                         timeout=DIRECTOR_TIMEOUT,
+                        **extra,
                     ),
                     DIRECTOR_TIMEOUT + 15,
                 )
                 answer = director.parse(raw, conversation)
             except (DomainError, TimeoutError):
                 log.warning("Reżyser rozmowy nie odpowiedział", exc_info=True)
+            if answer and answer["lookup"] and not pending and not answer["end"]:
+                started = await self.start_lookup(conversation, sources, answer["lookup"], ip)
+
+        guarded = False
 
         def add(data: dict[str, Any]) -> int | None:
+            nonlocal guarded
+            if started:
+                # także przy nieaktualnej odpowiedzi: proces już działa i jego wynik się przyda
+                data["pending"] = started
+                data["asked_lookups"] = data.get("asked_lookups", 0) + 1
             if data["seq"] != state["seq"]:
                 return None  # gość dopowiedział coś w trakcie: ta odpowiedź jest nieaktualna
             if final:
@@ -290,16 +496,34 @@ class Talk:
                 return self.say(data, director.phrase(language, "again"))
             data["failures"] = 0
             data["values"].update(answer["fields"])
-            if answer["end"] == "bye" or (answer["end"] == "done" and director.complete(conversation, data["values"])):
-                data["reason"] = answer["end"]
-            return self.say(data, answer["say"])
+            end, values = answer["end"], data["values"]
+            text, guarded = self.screened(conversation, data, answer["say"])
+            if end == "bye":
+                data["reason"] = end
+            elif end in ("done", "confirm"):
+                # koniec przyjmuje serwer: komplet pól i potwierdzone dokładnie te wartości, które pójdą dalej
+                if not director.complete(conversation, values):
+                    text = director.missing(conversation, language, values)
+                elif not values:
+                    data["reason"] = "done"
+                elif end == "done" and data.get("confirm") == values and data["seq"] > data["confirm_seq"]:
+                    data["reason"] = "done"
+                else:
+                    data["confirm"], data["confirm_seq"] = dict(values), data["seq"]
+                    text = director.summary(conversation, language, values)
+            elif answer["lookup"] and not pending and not started:
+                text = self.fallback(conversation, language)
+            return self.say(data, text)
 
         state, turn = self.update(key, add)
+        checking = bool(state.get("pending")) and not state.get("reason")
         if turn is None:
-            return {"reply": None, "values": state["values"], "ended": ""}
+            return {"reply": None, "values": state["values"], "ended": "", "checking": checking}
+        if guarded:
+            await self.audit("guest_talk_guard", conversation["id"], {"turn": turn})
         if state["reason"]:
             await self.audit("guest_talk_end", conversation["id"], {"reason": state["reason"]})
-        return self.reply_of(state, turn)
+        return {**self.reply_of(state, turn), "checking": checking}
 
     async def end(self, conversation: dict[str, Any], key: str) -> None:
         state = self.store.session(key, conversation["id"])
@@ -307,6 +531,10 @@ class Talk:
             return
         self.update(key, lambda data: data.update(reason="guest"))
         await self.audit("guest_talk_end", conversation["id"], {"reason": "guest"})
+
+
+def _ip(request: Request) -> str:
+    return request.client.host if request.client else ""
 
 
 def _routes(router: APIRouter, talk: Talk, prefix: str, conversation_of: Callable[..., Any]) -> None:
@@ -320,7 +548,7 @@ def _routes(router: APIRouter, talk: Talk, prefix: str, conversation_of: Callabl
     async def start(body: StartIn, request: Request, conversation: dict[str, Any] = found) -> dict[str, Any]:
         if not body.consent:
             raise talk.fail("Rozmowa wymaga zgody.", 422)
-        return await talk.start(conversation, request.client.host if request.client else "")
+        return await talk.start(conversation, _ip(request))
 
     @router.post(f"{prefix}/speak")
     async def speak(body: SpeakIn, conversation: dict[str, Any] = found) -> Response:
@@ -342,8 +570,8 @@ def _routes(router: APIRouter, talk: Talk, prefix: str, conversation_of: Callabl
         return await talk.hear(conversation, x_talk_session, bytes(audio), x_talk_heard)
 
     @router.post(f"{prefix}/reply")
-    async def reply(body: SessionIn, conversation: dict[str, Any] = found) -> dict[str, Any]:
-        return await talk.reply(conversation, body.session)
+    async def reply(body: SessionIn, request: Request, conversation: dict[str, Any] = found) -> dict[str, Any]:
+        return await talk.reply(conversation, body.session, _ip(request))
 
     @router.post(f"{prefix}/end", status_code=204)
     async def end(body: SessionIn, conversation: dict[str, Any] = found) -> None:
@@ -351,16 +579,46 @@ def _routes(router: APIRouter, talk: Talk, prefix: str, conversation_of: Callabl
 
 
 def public_router(talk: Talk) -> APIRouter:
-    """Trasy bez logowania. Rozmowa „tylko dla zalogowanych” mówi stronie, że trzeba się zalogować."""
+    """Trasy bez logowania. Rozmowa „tylko dla zalogowanych” i „gość z kodem” mówią stronie, że trzeba się zalogować."""
     router = APIRouter()
 
-    async def anyone(token: str, request: Request) -> dict[str, Any]:
+    async def anyone(token: str, request: Request, x_xbpm_guest: str = Header("", max_length=200)) -> dict[str, Any]:
         conversation = talk.conversation(token)
-        if conversation["access"] != "link":
-            if request.method == "GET":
-                return {**conversation, "locked": True}
+        conversation["guest_language"] = talk.language(conversation, request.headers.get("accept-language", ""))
+        if conversation["access"] == "link":
+            return conversation
+        if conversation["access"] == "guest":
+            visitor = await talk.host.guest_visitor(conversation["id"], x_xbpm_guest) if x_xbpm_guest else None
+            if visitor:
+                return {**conversation, "visitor": visitor}
+        if request.method != "GET":
             raise talk.fail("Ta rozmowa wymaga zalogowania.", 401)
+        if conversation["access"] == "guest":
+            conversation["can_send"] = await talk.host.guest_can_request(conversation["id"])
+        return {**conversation, "locked": True}
+
+    async def for_guests(token: str) -> dict[str, Any]:
+        conversation = talk.conversation(token)
+        if conversation["access"] != "guest":
+            raise talk.fail("Nie ma takiej strony.", 404)
         return conversation
+
+    guests = Depends(for_guests)
+
+    @router.post("/{token}/guest/code", status_code=202)
+    async def code(body: CodeIn, request: Request, conversation: dict[str, Any] = guests) -> dict[str, bool]:
+        """Odpowiedź jest zawsze taka sama, więc nie zdradza, kto jest gościem."""
+        talk.host.guest_request_code(conversation["id"], body.email, _ip(request))
+        return {"ok": True}
+
+    @router.post("/{token}/guest/login")
+    async def login(body: LoginIn, request: Request, conversation: dict[str, Any] = guests) -> dict[str, str]:
+        return {"token": await talk.host.guest_login(conversation["id"], body.email, body.code, _ip(request))}
+
+    @router.post("/{token}/guest/logout", status_code=204)
+    async def logout(x_xbpm_guest: str = Header("", max_length=200), _: dict[str, Any] = guests) -> None:
+        if x_xbpm_guest:
+            await talk.host.guest_logout(x_xbpm_guest)
 
     @router.get("/{token}/worklet")  # bez kropki: most przepuszcza tylko takie człony adresu
     async def worklet(token: str) -> Response:
@@ -375,7 +633,11 @@ def private_routes(router: APIRouter, talk: Talk) -> None:
     """Te same trasy dla zalogowanych, pod ``/api/x/talker/talk``."""
     user = Depends(talk.host.current_user)
 
-    async def logged(x_talk_token: str = Header("", max_length=200), _: Any = user) -> dict[str, Any]:
-        return talk.conversation(x_talk_token)
+    async def logged(request: Request, x_talk_token: str = Header("", max_length=200), _: Any = user) -> dict[str, Any]:
+        conversation = talk.conversation(x_talk_token)
+        if conversation["access"] == "guest":  # konto XBPM nie zastępuje kodu gościa
+            raise talk.fail("Ta rozmowa wymaga kodu.", 401)
+        conversation["guest_language"] = talk.language(conversation, request.headers.get("accept-language", ""))
+        return conversation
 
     _routes(router, talk, "/talk", logged)

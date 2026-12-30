@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ["addon.json", "LICENSE", "NOTICE", "README.md", "README.pl.md"]
-TREES = [("python", "*.py"), ("web", "*.js")]
+TREES = [("python", "*.py"), ("web", "*.js"), ("docs", "*.md")]
 
 
 def main() -> None:

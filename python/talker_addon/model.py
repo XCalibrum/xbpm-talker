@@ -67,8 +67,21 @@ class Page(_Body):
 
 
 class ProcessRef(_Body):
+    """Proces w trakcie rozmowy. Bez opisu ``use`` i bez pól w ``say`` agent go w ogóle nie widzi."""
+
     id: str = Field(min_length=1, max_length=64)
     name: str = Field("", max_length=200)
+    #: do czego agent go używa, czyta to model
+    use: str = Field("", max_length=300)
+    #: pola wyniku, które wolno powiedzieć gościowi, reszta nie idzie dalej
+    say: list[str] = Field(default_factory=list, max_length=30)
+    #: parametry wypełniane przez serwer danymi zalogowanego gościa, model ich nie widzi i nie może zmienić
+    guest_params: dict[str, Literal["email", "name", "record_id"]] = Field(default_factory=dict, max_length=20)
+
+    @field_validator("say")
+    @classmethod
+    def _say(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(v.strip()[:80] for v in value if v.strip()))
 
 
 class ConversationIn(_Body):
@@ -78,9 +91,9 @@ class ConversationIn(_Body):
     forbidden: str = Field("", max_length=4000)
     greeting: str = Field("", max_length=600)
     language: Literal["pl", "en"] = "pl"
-    #: kto wejdzie z linku: każdy, kto go ma, albo tylko osoba zalogowana w XBPM
-    access: Literal["link", "login"] = "link"
-    #: link działa też przez most (z zewnątrz firmy), tylko przy ``access = link``
+    #: kto wejdzie z linku: bez logowania, tylko zalogowani w XBPM albo gość z kodem
+    access: Literal["link", "login", "guest"] = "link"
+    #: link działa też przez most (z zewnątrz firmy), nie przy ``access = login``
     external: bool = False
     #: pusty tryb i głos: z ustawień dodatku
     mode: Literal["", "local", "openai"] = ""
@@ -90,6 +103,9 @@ class ConversationIn(_Body):
     style: str = Field("", max_length=2000)
     page: Page = Field(default_factory=Page)
     processes: list[ProcessRef] = Field(default_factory=list, max_length=20)
+    #: ile sekund czekamy na proces, potem agent mówi komunikat zastępczy
+    lookup_timeout: int = Field(45, ge=5, le=180)
+    lookup_fallback: str = Field("", max_length=600)
     limits: Limits = Field(default_factory=Limits)
 
     @field_validator("voice")
@@ -103,7 +119,7 @@ class ConversationIn(_Body):
     def _language(self) -> ConversationIn:
         if self.language != "pl" and self.voice.startswith("piper:"):
             raise ValueError("Głosy Pipera są tylko polskie. Do rozmowy po angielsku wybierz głos Supertonic.")
-        if self.access != "link":
+        if self.access == "login":
             self.external = False
         return self
 
@@ -145,6 +161,8 @@ class Director(_Body):
 
     runtime: Literal["", "claude-cli", "copilot-cli", "cursor-cli", "openai-compatible"] = ""
     model: str = Field("", max_length=120)
+    #: model myślący (np. w Ollamie) ma odpowiadać od razu, tylko API zgodne z OpenAI
+    no_thinking: bool = False
 
 
 class Settings(_Body):

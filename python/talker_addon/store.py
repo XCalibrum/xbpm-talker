@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     data TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS links (
-    conversation_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created REAL NOT NULL);
+    conversation_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created REAL NOT NULL,
+    token_sealed TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS sessions (
     key_hash TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, address TEXT NOT NULL, started REAL NOT NULL,
     seen REAL NOT NULL, ended REAL, data TEXT NOT NULL);
@@ -46,6 +47,8 @@ class Store:
         with self._db() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            if "token_sealed" not in {r["name"] for r in db.execute("PRAGMA table_info(links)")}:
+                db.execute("ALTER TABLE links ADD COLUMN token_sealed TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
@@ -105,15 +108,26 @@ class Store:
             db.execute("DELETE FROM sessions WHERE conversation_id = ?", (ident,))
 
     # ------------------------------------------------------------ linki
-    # W bazie jest tylko skrót: link widać raz, przy utworzeniu.
+    # W bazie jest skrót: link widać raz, przy utworzeniu. Przy rozmowie dla gości z kodem także zaszyfrowany adres,
+    # bo wiadomość z kodem ma do niego prowadzić.
 
-    def set_link(self, ident: str, token: str) -> None:
+    def set_link(self, ident: str, token: str, sealed: str = "") -> None:
         with self._db() as db:
             db.execute(
-                "INSERT INTO links (conversation_id, token_hash, created) VALUES (?, ?, ?) ON CONFLICT"
-                "(conversation_id) DO UPDATE SET token_hash = excluded.token_hash, created = excluded.created",
-                (ident, digest(token), time.time()),
+                "INSERT INTO links (conversation_id, token_hash, created, token_sealed) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(conversation_id) DO UPDATE SET token_hash = excluded.token_hash, "
+                "created = excluded.created, token_sealed = excluded.token_sealed",
+                (ident, digest(token), time.time(), sealed),
             )
+
+    def sealed_link(self, ident: str) -> str:
+        with self._db() as db:
+            row = db.execute("SELECT token_sealed FROM links WHERE conversation_id = ?", (ident,)).fetchone()
+        return str(row["token_sealed"]) if row else ""
+
+    def forget_sealed_link(self, ident: str) -> None:
+        with self._db() as db:
+            db.execute("UPDATE links SET token_sealed = '' WHERE conversation_id = ?", (ident,))
 
     def drop_link(self, ident: str) -> None:
         with self._db() as db:

@@ -60,3 +60,10 @@ Tests (from the XBPM `backend` folder):
 ```
 
 License: Apache 2.0.
+
+## New in this version
+
+Access without sign-in, signed-in users only or guests with a one-time code; the guest's browser language;
+processes the agent may consult during the talk (only allowed result fields reach the model); confirmation of the
+findings by the server; a guard against attempts to break the rules. Your own model server:
+[docs/model-server.md](docs/model-server.md).

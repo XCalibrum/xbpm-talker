@@ -10,14 +10,21 @@ Dodatek do XBPM: rozmowy głosowe z agentem. W budowie.
 - Edytor rozmowy: język (polski albo angielski), cel, czego agent ma się dowiedzieć, czego nie wolno mówić,
   powitanie, głos z odsłuchem, styl, wygląd strony, link, limity.
 - Strona rozmowy z linku: zgoda, formularz tylko do odczytu, napisy na żywo, rozmowa na zmianę z możliwością
-  przerwania agentowi, koniec w każdej chwili. Link działa dla każdego, kto go ma, albo tylko dla zalogowanych,
-  a na życzenie także przez most XBPM.
+  przerwania agentowi, koniec w każdej chwili. Dostęp: bez logowania, tylko zalogowani albo gość z kodem (goście
+  XBPM), na życzenie także z zewnątrz przez most XBPM.
+- Gość dostaje swój język przeglądarki (polski albo angielski), w zapasie język rozmowy.
+- Procesy w trakcie rozmowy: agent widzi tylko opis, a z wyniku (JSON) tylko dozwolone pola. Parametry z danymi
+  gościa wstawia serwer. Gdy proces nie zdąży albo się nie uda, pada komunikat zastępczy.
+- Przed końcem serwer sam czyta ustalenia i czeka na potwierdzenie. Strażnik przerywa próby obejścia zasad.
+- Reżyser może działać na własnym serwerze modelu: [docs/model-server.md](docs/model-server.md).
 - Reżyser rozmowy wypełnia pola i dopytuje. Nie ma narzędzi ani danych firmy, a każdą wartość sprawdza serwer.
 - Limity po stronie serwera: długość rozmowy, rozmów naraz, startów z adresu, minut na dobę.
 - Wszystko, co agent czyta na głos, jest zapisywane słownie (po polsku z odmianą, po angielsku): liczby, daty,
   godziny, kwoty i numery. Pola i napisy zostają z cyframi.
 
-Jeszcze nie ma procesów w trakcie rozmowy ani po niej, pełnych zabezpieczeń i dziennika rozmów.
+Jeszcze nie ma procesów po rozmowie i dziennika rozmów.
+
+Wymaga XBPM z dodatkami w wersji 0.11.0 lub nowszej dla gości z kodem.
 
 ## Prywatność
 

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Sekcja „Link do rozmowy” w edytorze: kto wejdzie, adres i jego wymiana. */
 import { api, humanMessage, ui } from "@xbpm/sdk";
-import { Copy, ExternalLink, Link2, Trash2 } from "lucide-react";
+import { Copy, ExternalLink, Link2, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { Captioned } from "./common";
 import { useTexts } from "./texts";
 
-export function LinkCard({ id, value, onChange }) {
+export function LinkCard({ id, value, onChange, guests, onGuests, busy: saving }) {
   const t = useTexts();
   const { Alert, Button, ConfirmDialog, InputField, ProgressIndicator, Segmented, Switch } = ui;
   const [url, setUrl] = useState("");
@@ -23,7 +23,7 @@ export function LinkCard({ id, value, onChange }) {
     try {
       const made = await api(`/x/talker/conversations/${id}/link`, { method });
       setUrl(made?.path ? `${window.location.origin}${made.path}` : "");
-      onChange({ has_link: method === "POST" });
+      onChange({ has_link: method === "POST", link_in_mail: method === "POST" && value.access === "guest" });
     } catch (e) {
       setError(humanMessage(e));
     } finally {
@@ -42,9 +42,18 @@ export function LinkCard({ id, value, onChange }) {
   return (
     <div className="space-y-3">
       <Captioned text={t("access")}>
-        <Segmented label={t("access")} value={value.access} onChange={(access) => onChange({ access })} options={["link", "login"].map((v) => ({ value: v, label: t(`access_${v}`) }))} />
+        <Segmented label={t("access")} value={value.access} onChange={(access) => onChange({ access })} options={["link", "login", ...(guests ? ["guest"] : [])].map((v) => ({ value: v, label: t(`access_${v}`) }))} />
       </Captioned>
-      {value.access === "link" && <Switch label={t("external")} info={t("external_info")} checked={value.external} onChange={(external) => onChange({ external })} />}
+      {value.access !== "login" && <Switch label={t("external")} info={t("external_info")} checked={value.external} onChange={(external) => onChange({ external })} />}
+      {value.access === "guest" && (
+        <div className="space-y-2">
+          <Button onClick={onGuests} disabled={saving || !value.name.trim()}>
+            <Users size={14} aria-hidden />
+            {t("guests_manage")}
+          </Button>
+          {id && value.has_link && !value.link_in_mail && <p className="text-sm text-muted">{t("guests_link_hint")}</p>}
+        </div>
+      )}
       {!id ? (
         <p className="text-sm text-muted">{t("link_after_add")}</p>
       ) : (

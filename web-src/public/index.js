@@ -54,8 +54,17 @@ export function mount(element, { api, token, locale }) {
   let talk = null; // trwająca rozmowa
   let gone = false;
 
+  // sesja gościa tylko w tej karcie przeglądarki, jak w formularzach XBPM
+  const sessionKey = `xbpm.guest.${token}`;
+  const guestSession = () => sessionStorage.getItem(sessionKey);
+
   const request = async (path, { body, raw, extra, keepalive } = {}) => {
-    const options = { method: body !== undefined || raw ? "POST" : "GET", headers: { ...headers, ...extra }, keepalive };
+    const session = guestSession();
+    const options = {
+      method: body !== undefined || raw ? "POST" : "GET",
+      headers: { ...headers, ...(session ? { "X-XBPM-Guest": session } : {}), ...extra },
+      keepalive,
+    };
     if (body !== undefined) {
       options.body = JSON.stringify(body);
       options.headers["Content-Type"] = "application/json";
@@ -69,7 +78,8 @@ export function mount(element, { api, token, locale }) {
   };
   const json = async (path, options) => (await request(path, options)).json();
 
-  const screen = (...children) => content.replaceChildren(...children);
+  // replaceChildren wypisuje brakujący element jako tekst „undefined"
+  const screen = (...children) => content.replaceChildren(...children.filter(Boolean));
   const header = () => el("div", {}, el("h1", {}, info.title), info.intro && el("p", { class: "tk-intro" }, info.intro));
   const alert = (text) => el("p", { class: "tk-alert", role: "alert" }, text);
   const show = (value, type) => {
@@ -125,7 +135,70 @@ export function mount(element, { api, token, locale }) {
         el("p", { class: "tk-muted" }, t("minutes", { minutes: Math.round(info.max_seconds / 60) })),
       ),
       form({})?.node,
+      info.guest && el("p", { class: "tk-muted" }, t("signed_in", { email: info.guest.email }), " ", el("button", { type: "button", onclick: signOut }, t("sign_out"))),
     );
+  }
+
+  /** Przed rozmową dla gości: e-mail i kod jednorazowy. */
+  function gate(problem = "") {
+    const link = new URLSearchParams(window.location.hash.slice(1));
+    const email = el("input", { type: "email", autocomplete: "email", required: true, value: link.get("e") ?? "" });
+    const code = el("input", { type: "text", autocomplete: "one-time-code", required: true, placeholder: "XXXX-XXXX", value: link.get("k") ?? "" });
+    email.value = link.get("e") ?? "";
+    code.value = link.get("k") ?? "";
+    const note = el("p", { class: "tk-muted", role: "status" });
+    const error = el("p", { class: "tk-alert", role: "alert", hidden: true });
+    const fail = (e, fallback) => {
+      error.textContent = t(e.status === 429 ? "too_many" : e.status === 401 ? fallback : "offline");
+      error.hidden = false;
+    };
+    const enter = el("button", { type: "submit" }, t("enter"));
+    const send = async () => {
+      error.hidden = true;
+      note.textContent = "";
+      if (!email.value.trim()) return email.focus();
+      try {
+        await request("/guest/code", { body: { email: email.value } });
+        note.textContent = t("code_sent");
+      } catch (e) {
+        fail(e, "bad_code");
+      }
+    };
+    const submit = async (event) => {
+      event.preventDefault();
+      error.hidden = true;
+      if (!email.value.trim() || !code.value.trim()) return (email.value.trim() ? code : email).focus();
+      enter.disabled = true;
+      try {
+        const found = await json("/guest/login", { body: { email: email.value, code: code.value } });
+        sessionStorage.setItem(sessionKey, found.token);
+        // kod działa raz, więc nie zostaje w adresie
+        if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+        await load();
+      } catch (e) {
+        enter.disabled = false;
+        fail(e, "bad_code");
+      }
+    };
+    screen(
+      el("h1", {}, info.title),
+      problem && alert(problem),
+      el(
+        "form",
+        { class: "tk-card tk-gate", onsubmit: submit, novalidate: true },
+        el("label", {}, el("span", {}, t("email")), email),
+        el("label", {}, el("span", {}, t("code")), code),
+        error,
+        note,
+        el("div", { class: "tk-row" }, enter, info.can_send && el("button", { type: "button", onclick: send }, t("send_code"))),
+      ),
+    );
+  }
+
+  async function signOut() {
+    await request("/guest/logout", { body: {} }).catch(() => {});
+    sessionStorage.removeItem(sessionKey);
+    await load();
   }
 
   function message(text, ...more) {
@@ -202,6 +275,7 @@ export function mount(element, { api, token, locale }) {
       playing: null, // { turn, index, stop }
       heard: "",
       busy: 0,
+      checking: false, // serwer czeka na proces
       held: null,
       over: false,
       timers: [],
@@ -225,18 +299,32 @@ export function mount(element, { api, token, locale }) {
       current.timers.push(setTimeout(() => answer(current), started.max_seconds * 1000 + 500));
       current.timers.push(
         setInterval(() => {
-          if (current.busy || current.playing || current.listener.active) current.idleSince = Date.now();
+          if (current.busy || current.checking || current.playing || current.listener.active) current.idleSince = Date.now();
           else if (Date.now() - current.idleSince > IDLE_END_MS) finish("silence");
         }, 1000),
+      );
+      current.timers.push(
+        setInterval(() => {
+          if (current.checking && !current.busy && !current.playing && !current.held && !current.listener.active) void answer(current);
+        }, 1500),
       );
       await play(current, started);
     } catch (e) {
       if (talk !== current) return;
       release(current);
       talk = null;
+      if (e.status === 401 && info.access === "guest") return expired();
       intro(t(e.status === 429 ? "limit" : e.status === 409 ? "unavailable" : e.status === 404 ? "missing" : e.status === 401 ? "login" : "offline"));
     }
   }
+
+  function expired() {
+    sessionStorage.removeItem(sessionKey);
+    void load(t("session_over"));
+  }
+
+  /** Czym zajmuje się agent, gdy akurat nie mówi. */
+  const resting = (current) => (current.listener.active ? "hearing" : current.busy ? "thinking" : current.checking ? "checking" : "listening");
 
   function onSamples(current, chunk) {
     if (talk !== current || current.over || !current.session) return;
@@ -251,7 +339,7 @@ export function mount(element, { api, token, locale }) {
     } else {
       // krótki hałas: wracamy do tego, co było
       if (current.held) void play(current, current.held);
-      else current.view.state(current.busy ? "thinking" : "listening");
+      else current.view.state(resting(current));
     }
   }
 
@@ -283,6 +371,8 @@ export function mount(element, { api, token, locale }) {
     current.playing = playing;
     current.view.values(data.values);
     if (data.ended) current.over = data.ended;
+    if (data.checking !== undefined) current.checking = data.checking;
+    if (data.handoff) current.view.note(t("handoff"));
 
     const load = (index) =>
       request("/speak", { body: { session: current.session, turn, index } })
@@ -322,7 +412,7 @@ export function mount(element, { api, token, locale }) {
     current.playing = null;
     current.idleSince = Date.now();
     if (current.over) return close(current, current.over);
-    current.view.state(current.listener.active ? "hearing" : current.busy ? "thinking" : "listening");
+    current.view.state(resting(current));
   }
 
   async function say(current, wav) {
@@ -359,8 +449,9 @@ export function mount(element, { api, token, locale }) {
     try {
       const data = await retried(current, () => json("/reply", { body: { session: current.session } }));
       if (talk !== current || current.asked !== asked) return;
+      current.checking = Boolean(data.checking);
       if (!data.reply) {
-        current.view.state(current.listener.active ? "hearing" : "listening");
+        current.view.state(current.listener.active ? "hearing" : current.checking ? "checking" : "listening");
         return;
       }
       if (current.listener.active && !data.ended) {
@@ -389,6 +480,11 @@ export function mount(element, { api, token, locale }) {
 
   function lost(current, error) {
     if (talk !== current || current.over) return;
+    if (error.status === 401 && info.access === "guest") {
+      release(current);
+      talk = null;
+      return expired();
+    }
     if (error.status === 410) return close(current, "error");
     if (error.status === 429) return close(current, "time");
     const again = el("button", { type: "button", onclick: () => {
@@ -438,7 +534,7 @@ export function mount(element, { api, token, locale }) {
 
   // ------------------------------------------------------------ start strony
 
-  const load = async () => {
+  async function load(problem = "") {
     screen(el("p", { class: "tk-muted", role: "status" }, t("loading")));
     try {
       info = await json("");
@@ -451,6 +547,7 @@ export function mount(element, { api, token, locale }) {
       content.lang = info.language;
       const [light, dark] = ACCENTS[info.accent] ?? ACCENTS.indigo;
       content.style.setProperty("--a", document.documentElement.classList.contains("dark") ? dark : light);
+      if (info.needs_guest) return gate(typeof problem === "string" ? problem : "");
       if (!info.available) return message(t("unavailable"));
       intro();
     } catch (e) {
@@ -458,10 +555,10 @@ export function mount(element, { api, token, locale }) {
       if (e.status === 401) return message(t("login"), el("p", {}, el("a", { href: "/", class: "link" }, t("login_link"))));
       message(
         t(e.status === 404 ? "missing" : "offline"),
-        e.status !== 404 && el("button", { type: "button", onclick: load }, t("retry")),
+        e.status !== 404 && el("button", { type: "button", onclick: () => load() }, t("retry")),
       );
     }
-  };
+  }
   void load();
 
   return () => {

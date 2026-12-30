@@ -74,9 +74,17 @@ def create_router(host: Any) -> APIRouter:
         return row
 
     def public(actor: Any, row: dict[str, Any]) -> dict[str, Any]:
-        row = {"access": "link", "external": False, **row}
+        row = {"access": "link", "external": False, "lookup_timeout": 45, "lookup_fallback": "", **row}
         can_edit = host.can_edit(actor, row["owner_id"])
-        link = {"has_link": store.has_link(row["id"]), "problems": talk.problems(row)} if can_edit else {}
+        link = (
+            {
+                "has_link": store.has_link(row["id"]),
+                "link_in_mail": bool(store.sealed_link(row["id"])),
+                "problems": talk.problems(row),
+            }
+            if can_edit
+            else {}
+        )
         return {**row, **link, "can_edit": can_edit}
 
     async def checked_processes(
@@ -89,19 +97,22 @@ def create_router(host: Any) -> APIRouter:
         for ref in body.processes:
             if any(p["id"] == ref.id for p in result):
                 continue
+            own = ref.model_dump(exclude={"id", "name"})
             if ref.id in kept:
-                result.append({"id": ref.id, "name": kept[ref.id]})
+                result.append({"id": ref.id, "name": kept[ref.id], **own})
                 continue
             found = await host.process(s, actor, ref.id)
             theirs = await host.process(s, owner, ref.id) if found and owner else None
             if not found or not theirs or not theirs["startable"]:
                 raise host.error("Tego procesu nie da się dodać: właściciel rozmowy nie może go uruchomić.")
-            result.append({"id": ref.id, "name": theirs["name"]})
+            result.append({"id": ref.id, "name": theirs["name"], **own})
         return result
 
     async def data_of(
         s: AsyncSession, actor: Any, owner_id: str, body: ConversationIn, before: dict[str, Any] | None
     ) -> dict[str, Any]:
+        if body.access == "guest" and not hasattr(host, "guest_visitor"):
+            raise host.error("Goście z kodem wymagają nowszej wersji XBPM.")
         data = body.model_dump()
         data["processes"] = await checked_processes(s, actor, owner_id, body, before)
         return data
@@ -147,6 +158,8 @@ def create_router(host: Any) -> APIRouter:
         row = edit(actor, ident)
         data = await data_of(s, actor, row["owner_id"], body, row)
         store.save(ident, data)
+        if data["access"] != "guest":
+            store.forget_sealed_link(ident)
         host.record_audit(
             s,
             "conversation_update",
@@ -161,6 +174,8 @@ def create_router(host: Any) -> APIRouter:
     async def delete(ident: str, actor: Any = user, s: AsyncSession = session) -> None:
         row = edit(actor, ident)
         host.record_audit(s, "conversation_delete", ident, {"name": row["name"]}, actor_id=actor.user_id)
+        if hasattr(host, "guest_forget"):
+            await host.guest_forget(s, ident)
         await s.commit()
         store.delete(ident)
 
@@ -173,7 +188,8 @@ def create_router(host: Any) -> APIRouter:
         token = secrets.token_urlsafe(24)
         host.record_audit(s, "link_create", ident, {"name": row["name"]}, actor_id=actor.user_id)
         await s.commit()
-        store.set_link(ident, token)
+        guests = row.get("access") == "guest"
+        store.set_link(ident, token, host.seal(token, ident) if guests else "")
         return {"path": f"/public/x/{host.addon_id}/{token}"}
 
     @router.delete("/conversations/{ident}/link", status_code=204)
@@ -199,6 +215,14 @@ def create_router(host: Any) -> APIRouter:
         result: dict[str, Any] = await host.processes(s, actor, q, limit, offset)
         return result
 
+    @router.get("/processes/{process_id}/inputs")
+    async def process_inputs(process_id: str, actor: Any = author, s: AsyncSession = session) -> list[dict[str, str]]:
+        """Pola startu procesu, żeby wskazać te, które wypełnia serwer danymi gościa."""
+        found = await host.process(s, actor, process_id)
+        if not found:
+            raise host.error("Nie ma takiego procesu albo nie masz do niego dostępu.", 404)
+        return [{"key": f["key"], "label": f["label"] or f["key"], "type": f["type"]} for f in found["inputs"]]
+
     # ------------------------------------------------------------ głos
 
     @router.get("/options")
@@ -208,6 +232,7 @@ def create_router(host: Any) -> APIRouter:
         piper = current.piper.model_dump()
         return {
             "mode": current.mode,
+            "guests": hasattr(host, "guest_visitor"),
             "voice": current.voice,
             "limits": current.limits.model_dump(),
             "accents": list(ACCENTS),
@@ -329,9 +354,24 @@ def create_router(host: Any) -> APIRouter:
     async def public_external(token: str) -> bool:
         """Przez most tylko rozmowa z linkiem, którą autor otworzył na zewnątrz."""
         row = store.by_token(token)
-        return bool(row and row.get("access", "link") == "link" and row.get("external"))
+        return bool(row and row.get("access", "link") != "login" and row.get("external"))
+
+    async def guest_subjects(_s: AsyncSession, ident: str) -> dict[str, Any] | None:
+        """Element z gośćmi dla modułu gości XBPM: właściciel, nazwa i strona, do której prowadzi wiadomość."""
+        row = store.conversation(ident)
+        if row is None:
+            return None
+        sealed = store.sealed_link(ident)
+        token = host.unseal(sealed, ident) if sealed else ""
+        return {
+            "owner_id": row["owner_id"],
+            "name": row["page"]["title"] or row["name"],
+            "path": f"/public/x/{host.addon_id}/{token}" if token else "",
+            "external": bool(row.get("external")),
+        }
 
     router.public_external = public_external  # type: ignore[attr-defined]
+    router.guest_subjects = guest_subjects  # type: ignore[attr-defined]
     router.share_kinds = {  # type: ignore[attr-defined]
         "conversation": {"label": "rozmowa", "get": get_shared, "set_visibility": set_visibility, "find": find_ids}
     }

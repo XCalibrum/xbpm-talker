@@ -200,6 +200,17 @@ async def test_whole_conversation(client: Any, settings: Any, tmp_path: Path) ->
         + "\n```"
     ]
     last = await turn(client, base, session)
+    # komplet pól to jeszcze nie koniec: serwer sam czyta ustalenia i czeka na potwierdzenie
+    assert last["ended"] == ""
+    assert last["reply"]["sentences"] == [
+        "Sprawdźmy, czy dobrze zapisałem.",
+        "Imię: Jan Przykładowy.",
+        "Termin: 5 stycznia 2027.",
+        "Czy wszystko się zgadza?",
+    ]
+    fake.heard = ["Tak."]
+    fake.answers = [{"say": "Dziękuję. Do widzenia.", "fields": {}, "end": "done"}]
+    last = await turn(client, base, session)
     assert last["ended"] == "done"
     assert last["values"] == {"imie": "Jan Przykładowy", "termin": "2027-01-05"}
     # pożegnanie da się jeszcze odtworzyć, ale rozmowa jest zamknięta

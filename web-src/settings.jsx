@@ -67,7 +67,7 @@ function Components({ items, onChange, onError }) {
 
 export function Settings() {
   const t = useTexts();
-  const { Alert, Button, Card, ChoiceField, InputField, ModelField, ProgressIndicator, Segmented } = ui;
+  const { Alert, Button, Card, ChoiceField, InputField, ModelField, ProgressIndicator, Segmented, Switch } = ui;
   const [saved, setSaved] = useState(null);
   const [value, setValue] = useState(null);
   const [error, setError] = useState(null);
@@ -171,6 +171,7 @@ export function Settings() {
           />
 </Captioned>
           {director.runtime && <ModelField label={t("model")} runtime={director.runtime} value={director.model || null} onChange={(model) => set({ director: { ...director, model: model ?? "" } })} />}
+          {director.runtime === "openai-compatible" && <Switch label={t("no_thinking")} info={t("no_thinking_info")} checked={director.no_thinking} onChange={(no_thinking) => set({ director: { ...director, no_thinking } })} />}
         </div>
       </Card>
 

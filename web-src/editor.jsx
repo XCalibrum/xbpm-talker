@@ -6,16 +6,19 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Captioned, HOME, Preview, Spoken, useLoad } from "./common";
 import { LinkCard } from "./link";
+import { Processes } from "./processes";
 import { useTexts } from "./texts";
 
-const PROCESSES = { path: "/x/talker/process-options", toItem: (p) => ({ id: p.id, label: p.name, to: `/processes/${p.id}` }) };
 const TYPES = ["text", "number", "amount", "date", "time", "phone", "email", "boolean", "choice"];
 const LIMITS = ["max_minutes", "max_parallel", "starts_per_hour", "minutes_per_day", "keep_days"];
 const EMPTY = {
   name: "", goal: "", fields: [], forbidden: "", greeting: "", language: "pl", mode: "", voice: "", access: "link", external: false,
   openai_voice: "", speed: 1, style: "", page: { title: "", intro: "", accent: "indigo" }, processes: [],
+  lookup_timeout: 45, lookup_fallback: "",
   limits: Object.fromEntries(LIMITS.map((k) => [k, null])),
 };
+
+const withLines = (p) => ({ id: p.id, use: p.use ?? "", say_text: (p.say ?? []).join("\n"), guest_params: p.guest_params ?? {} });
 
 let rows = 0;
 const withRow = (field) => ({ ...field, row: ++rows, options_text: (field.options ?? []).join("\n") });
@@ -94,7 +97,8 @@ function body(value) {
     ...value,
     speed: Number(value.speed) || 1,
     fields: value.fields.map(({ row: _row, options_text, ...f }) => ({ ...f, options: options_text.split("\n").map((o) => o.trim()).filter(Boolean) })),
-    processes: value.processes.map((id) => ({ id })),
+    lookup_timeout: Number(value.lookup_timeout) || 45,
+    processes: value.processes.map(({ say_text, ...p }) => ({ ...p, say: say_text.split("\n").map((o) => o.trim()).filter(Boolean) })),
   };
 }
 
@@ -102,7 +106,7 @@ export function ConversationEditor() {
   const t = useTexts();
   const navigate = useNavigate();
   const { conversationId } = useParams();
-  const { Card, ChoiceField, FormPage, InputField, Page, PickerField, ProgressIndicator, Segmented, TextArea } = ui;
+  const { Card, ChoiceField, FormPage, InputField, Page, ProgressIndicator, Segmented, TextArea } = ui;
   const { data: options, error: optionsError } = useLoad("/x/talker/options");
   const [value, setValue] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -117,9 +121,10 @@ export function ConversationEditor() {
         setValue({
           ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, c[k]])),
           fields: c.fields.map(withRow),
-          processes: c.processes.map((p) => p.id),
+          processes: c.processes.map(withLines),
           can_edit: c.can_edit,
           has_link: c.has_link,
+          link_in_mail: c.link_in_mail,
           problems: c.problems ?? [],
         }),
       (e) => setError(humanMessage(e)),
@@ -137,13 +142,16 @@ export function ConversationEditor() {
   const language = (next) =>
     set({ language: next, ...(next !== "pl" && value.voice.startsWith("piper:") ? { voice: "" } : {}) });
   const sample = english ? t("sample_en") : t("sample_pl");
-  const save = async () => {
+  // ``guests``: zapis i przejście na listę gości, żeby wybór nie przepadł po drodze
+  const save = async (guests = false) => {
     setBusy(true);
     setError(null);
     try {
-      const { can_edit: _can, has_link: _link, problems: _problems, ...rest } = value;
-      await api(conversationId ? `/x/talker/conversations/${conversationId}` : "/x/talker/conversations", { method: conversationId ? "PUT" : "POST", body: body(rest) });
-      navigate(HOME, { replace: true });
+      const { can_edit: _can, has_link: _link, link_in_mail: _mail, problems: _problems, ...rest } = value;
+      const made = await api(conversationId ? `/x/talker/conversations/${conversationId}` : "/x/talker/conversations", { method: conversationId ? "PUT" : "POST", body: body(rest) });
+      if (guests !== true) return navigate(HOME, { replace: true });
+      navigate(`${HOME}/${made.id}`, { replace: true });
+      navigate(`${HOME}/${made.id}/guests`);
     } catch (e) {
       setError(humanMessage(e));
     } finally {
@@ -174,7 +182,7 @@ export function ConversationEditor() {
       submitLabel={conversationId ? t("save") : t("create")}
       busy={busy}
       errors={error ? [error] : []}
-      onSubmit={save}
+      onSubmit={() => save()}
     >
       <InputField label={t("name")} required maxLength={100} value={value.name} onChange={(name) => set({ name })} />
 
@@ -226,11 +234,11 @@ export function ConversationEditor() {
       </Card>
 
       <Card title={t("link")} info={t("link_info")} collapseKey="talker.form.link">
-        <LinkCard id={conversationId} value={value} onChange={set} />
+        <LinkCard id={conversationId} value={value} onChange={set} guests={options.guests} onGuests={() => save(true)} busy={busy} />
       </Card>
 
       <Card title={t("processes")} info={t("processes_info")} collapseKey="talker.form.processes">
-        <PickerField modalOnly label={t("processes")} source={PROCESSES} value={value.processes} onChange={(processes) => set({ processes })} addLabel={t("process_add")} empty={<p className="text-sm text-muted">{t("process_none")}</p>} />
+        <Processes value={value} onChange={set} />
       </Card>
 
       <Card title={t("limits")} info={t("limits_info")} collapseKey="talker.form.limits">
