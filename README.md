@@ -22,7 +22,14 @@ Add-on for XBPM: voice conversations with an agent. Work in progress.
   conversation is added. The guest gets the version in their language, otherwise the author's text. Collected data and
   process values do not depend on the language. Needs XBPM with the `addons` module 0.12.0.
 
-Not there yet: processes during and after the conversation, the full safeguards and the conversation log.
+## After the conversation
+
+- In XBPM add a trigger service of the “Conversation” kind, pick the conversation and an event name. A process waiting
+  for that event gets the collected fields (also as parameters with the same keys), a summary, the transcript, the end
+  reason and the duration. This is data from the guest, so XBPM treats it as external. Interrupted conversations start a
+  process only when you turn that on.
+- The conversation log (in the conversation editor) is visible to the owner and administrators: transcript, fields,
+  processes, deletion. Conversations are deleted after the configured retention time.
 
 ## Privacy
 

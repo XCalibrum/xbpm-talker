@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Edytor rozmowy: podwidok ze zwijanymi sekcjami. */
 import { api, humanMessage, ui } from "@xbpm/sdk";
-import { GripVertical, Plus, Trash2 } from "lucide-react";
+import { GripVertical, History, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Captioned, HOME, Preview, Spoken, useLoad } from "./common";
@@ -123,7 +123,7 @@ export function ConversationEditor() {
   const t = useTexts();
   const navigate = useNavigate();
   const { conversationId } = useParams();
-  const { Card, ChoiceField, FormPage, InputField, Page, ProgressIndicator, Segmented, TextArea } = ui;
+  const { Card, ChoiceField, FormPage, InputField, LinkButton, Page, ProgressIndicator, Segmented, TextArea } = ui;
   const { data: options, error: optionsError } = useLoad("/x/talker/options");
   const [value, setValue] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -203,6 +203,14 @@ export function ConversationEditor() {
       cancelTo={HOME}
       submitLabel={conversationId ? t("save") : t("create")}
       busy={busy}
+      extraActions={
+        conversationId && (
+          <LinkButton to={`${HOME}/${conversationId}/talks`}>
+            <History size={14} aria-hidden />
+            {t("journal")}
+          </LinkButton>
+        )
+      }
       errors={error ? [error] : []}
       onSubmit={() => save()}
     >

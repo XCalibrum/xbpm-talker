@@ -25,7 +25,13 @@ Dodatek do XBPM: rozmowy głosowe z agentem. W budowie.
 - Wszystko, co agent czyta na głos, jest zapisywane słownie (po polsku z odmianą, po angielsku): liczby, daty,
   godziny, kwoty i numery. Pola i napisy zostają z cyframi.
 
-Jeszcze nie ma procesów po rozmowie i dziennika rozmów.
+## Po rozmowie
+
+- W XBPM dodaj usługę wyzwalającą rodzaju „Rozmowa”, wybierz rozmowę i nazwę zdarzenia. Proces czekający na to
+  zdarzenie dostaje zebrane pola (także jako parametry o tych samych kluczach), podsumowanie, transkrypcję, powód końca
+  i czas. To dane od gościa, więc XBPM traktuje je jako obce. Przerwane rozmowy uruchamiają proces tylko po włączeniu.
+- Dziennik rozmów (w edytorze rozmowy) widzi właściciel i administrator: transkrypcja, pola, procesy, usuwanie.
+  Rozmowy kasują się po ustawionym czasie przechowywania.
 
 Wymaga XBPM z dodatkami w wersji 0.11.0 lub nowszej dla gości z kodem.
 

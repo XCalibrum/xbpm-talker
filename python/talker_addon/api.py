@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from talker_addon import journal
 from talker_addon.languages import option_key, texts
 from talker_addon.model import ACCENTS, ConversationIn, Settings
 from talker_addon.speech import PIPER_VOICES, SUPERTONIC_VOICES, VOICES, Speech
@@ -57,6 +58,7 @@ def create_router(host: Any) -> APIRouter:
     talk = Talk(host, store, speech)
     router.talk = talk  # type: ignore[attr-defined]
     private_routes(router, talk)
+    journal.routes(router, journal.Journal(host, store, talk))
     router.public_api = public_router(talk)  # type: ignore[attr-defined]
 
     def settings() -> Settings:
@@ -123,7 +125,11 @@ def create_router(host: Any) -> APIRouter:
 
     @router.get("/conversations")
     async def conversations(
-        q: str = "", limit: int = Query(20, ge=1, le=1000), offset: int = Query(0, ge=0), actor: Any = user
+        q: str = "",
+        limit: int = Query(20, ge=1, le=1000),
+        offset: int = Query(0, ge=0),
+        editable: bool = False,
+        actor: Any = user,
     ) -> dict[str, Any]:
         needle = q.strip().casefold()
         found = [
@@ -133,7 +139,9 @@ def create_router(host: Any) -> APIRouter:
                 "can_edit": host.can_edit(actor, r["owner_id"]),
             }
             for r in store.conversations()
-            if needle in r["name"].casefold() and host.can_view(actor, r["id"], r["owner_id"], r["visibility"])
+            if needle in r["name"].casefold()
+            and host.can_view(actor, r["id"], r["owner_id"], r["visibility"])
+            and (not editable or host.can_edit(actor, r["owner_id"]))
         ]
         return {"items": found[offset : offset + limit], "total": len(found)}
 
@@ -356,7 +364,9 @@ def create_router(host: Any) -> APIRouter:
     async def credential_usage(_s: AsyncSession, credential_id: str) -> list[str]:
         return ["Talker: ustawienia"] if settings().openai.credential_id == credential_id else []
 
-    async def uninstall(_s: AsyncSession, _actor: Any) -> None:
+    async def uninstall(s: AsyncSession, _actor: Any) -> None:
+        for service in await host.triggers(s):
+            await host.delete_trigger(s, service["id"])
         speech.stop()
 
     async def public_external(token: str) -> bool:

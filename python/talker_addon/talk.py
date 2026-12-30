@@ -39,6 +39,8 @@ MAX_RECORDINGS = 150
 MAX_HEARD_TEXT = 1000
 MAX_FAILURES = 3
 DIRECTOR_TIMEOUT = 45.0
+#: tyle po pytaniu do modelu bez odpowiedzi uznajemy, że węzeł, który pytał, padł, i pytamy jeszcze raz
+STALE_QUESTION = DIRECTOR_TIMEOUT + 30
 #: po zakończeniu można jeszcze przez chwilę pobrać nagranie pożegnania
 GOODBYE_SECONDS = 180
 WORKLET = Path(__file__).resolve().parents[2] / "web" / "worklet.js"
@@ -207,6 +209,15 @@ class Talk:
         """Język tekstu autora: rozmowy gościa, gdy ma tłumaczenie, inaczej języka autora."""
         return language if key in conversation.get("translated", ()) else conversation["language"]
 
+    def stale(self, state: dict[str, Any]) -> bool:
+        """Pytanie do modelu zostało bez odpowiedzi (węzeł padł w trakcie)."""
+        asked = state.get("asked")
+        return (
+            asked == state.get("seq")
+            and state.get("answered") != asked
+            and time.time() - state.get("asked_at", time.time()) > STALE_QUESTION
+        )
+
     def screened(self, conversation: dict[str, Any], state: dict[str, Any], text: str) -> tuple[str, bool]:
         """Strażnik zdań modelu, zanim trafią na stronę i do syntezy. Oddaje tekst i czy coś usunął."""
         language = state.get("language") or conversation["language"]
@@ -242,7 +253,10 @@ class Talk:
             "reason": "",
             "language": language,
             "guest": visitor["id"] if visitor else "",
+            "guest_email": visitor["email"] if visitor else "",
             "warned": 0,
+            "questions": 0,
+            "used": [],
             "lookups": [],
         }
         turn = self.say(
@@ -319,6 +333,7 @@ class Talk:
         await self.audit("guest_talk_lookup", conversation["id"], {"process_id": ref["id"], "run_id": run})
         return {
             "run": run,
+            "name": process["name"],
             "about": source["about"],
             "say": ref["say"],
             "deadline": time.time() + conversation["lookup_timeout"],
@@ -362,7 +377,7 @@ class Talk:
             if not direct:
                 data["fresh"] = True
                 return None
-            data["asked"] = data["seq"]
+            data["asked"] = data["answered"] = data["seq"]
             language = data["language"]
             if direct == "handoff":
                 return self.say(data, director.phrase(language, direct))
@@ -466,9 +481,13 @@ class Talk:
 
         def claim(data: dict[str, Any]) -> bool:
             """Na jedną wypowiedź gościa (albo wynik procesu) model pytamy raz, także przy wielu żądaniach naraz."""
+            now = time.time()
             if data.get("asked") == data["seq"]:
-                return False
-            data["asked"] = data["seq"]
+                lost = data.get("answered") != data["seq"] and now - data.get("asked_at", now) > STALE_QUESTION
+                if not lost:
+                    return False
+            data["asked"], data["asked_at"] = data["seq"], now
+            data["questions"] = data.get("questions", 0) + 1
             data["fresh"] = False
             return True
 
@@ -476,7 +495,9 @@ class Talk:
             final = "time"
         elif state.get("warned", 0) >= 2:
             final = "abuse"
-        elif (transcript[-1]["who"] != "guest" and not state.get("fresh")) or not self.update(key, claim)[1]:
+        elif (transcript[-1]["who"] != "guest" and not state.get("fresh") and not self.stale(state)) or not (
+            self.update(key, claim)[1]
+        ):
             return nothing
         else:
             sources = []
@@ -518,9 +539,11 @@ class Talk:
             if started:
                 # także przy nieaktualnej odpowiedzi: proces już działa i jego wynik się przyda
                 data["pending"] = started
+                data.setdefault("used", []).append({"run": started["run"], "name": started["name"]})
                 data["asked_lookups"] = data.get("asked_lookups", 0) + 1
             if data["seq"] != state["seq"]:
                 return None  # gość dopowiedział coś w trakcie: ta odpowiedź jest nieaktualna
+            data["answered"] = data["seq"]
             if final:
                 data["reason"] = final
                 return self.say(data, director.phrase(language, final))

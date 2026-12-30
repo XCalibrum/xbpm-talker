@@ -29,11 +29,14 @@ CREATE TABLE IF NOT EXISTS sessions (
     key_hash TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, address TEXT NOT NULL, started REAL NOT NULL,
     seen REAL NOT NULL, ended REAL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS sessions_conversation ON sessions (conversation_id, started);
+CREATE TABLE IF NOT EXISTS delivered (source TEXT NOT NULL, key_hash TEXT NOT NULL, PRIMARY KEY (source, key_hash));
 """
 
 
 #: rozmowa bez znaku życia tyle sekund nie zajmuje już miejsca w limicie rozmów naraz
 IDLE_SECONDS = 180
+#: po tylu sekundach ciszy uznajemy rozmowę za porzuconą (zamknięta strona, brak sieci) i ją zamykamy
+ABANDONED_SECONDS = 600
 
 
 def digest(secret: str) -> str:
@@ -105,7 +108,7 @@ class Store:
         with self._db() as db:
             db.execute("DELETE FROM conversations WHERE id = ?", (ident,))
             db.execute("DELETE FROM links WHERE conversation_id = ?", (ident,))
-            db.execute("DELETE FROM sessions WHERE conversation_id = ?", (ident,))
+            self._drop_sessions(db, "conversation_id = ?", (ident,))
 
     # ------------------------------------------------------------ linki
     # W bazie jest skrót: link widać raz, przy utworzeniu. Przy rozmowie dla gości z kodem także zaszyfrowany adres,
@@ -167,10 +170,7 @@ class Store:
         now = time.time()
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute(
-                "DELETE FROM sessions WHERE conversation_id = ? AND started < ?",
-                (conversation_id, now - keep_days * 86400),
-            )
+            self._drop_sessions(db, "conversation_id = ? AND started < ?", (conversation_id, now - keep_days * 86400))
             count = db.execute(
                 "SELECT COUNT(*) FROM sessions WHERE conversation_id = ? AND address = ? AND started > ?",
                 (conversation_id, address, now - 3600),
@@ -223,6 +223,73 @@ class Store:
                 (json.dumps(data, ensure_ascii=False), now if not row["ended"] else row["seen"], ended, digest(key)),
             )
         return data, result
+
+    # ------------------------------------------------------------ dziennik i zdarzenia po rozmowie
+    # Identyfikatorem rozmowy w dzienniku jest skrót jej klucza: z niego nie da się wejść do rozmowy.
+
+    @staticmethod
+    def _drop_sessions(db: sqlite3.Connection, where: str, args: tuple[Any, ...]) -> int:
+        # ``where`` to stałe napisy z tego pliku, wartości idą parametrami
+        gone = f"SELECT key_hash FROM sessions WHERE {where}"  # noqa: S608
+        db.execute(f"DELETE FROM delivered WHERE key_hash IN ({gone})", args)  # noqa: S608
+        return db.execute(f"DELETE FROM sessions WHERE {where}", args).rowcount  # noqa: S608
+
+    @staticmethod
+    def _talk(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            **json.loads(row["data"]),
+            "id": row["key_hash"],
+            "started": row["started"],
+            "seen": row["seen"],
+            "ended": row["ended"],
+        }
+
+    def tidy(self, conversation_id: str, keep_days: int) -> None:
+        """Kasuje rozmowy starsze niż czas przechowywania i zamyka porzucone."""
+        now = time.time()
+        with self._db() as db:
+            self._drop_sessions(db, "conversation_id = ? AND started < ?", (conversation_id, now - keep_days * 86400))
+            db.execute(
+                "UPDATE sessions SET ended = seen WHERE conversation_id = ? AND ended IS NULL AND seen < ?",
+                (conversation_id, now - ABANDONED_SECONDS),
+            )
+
+    def talks(self, conversation_id: str, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+        with self._db() as db:
+            total = db.execute(
+                "SELECT COUNT(*) FROM sessions WHERE conversation_id = ?", (conversation_id,)
+            ).fetchone()[0]
+            rows = db.execute(
+                "SELECT * FROM sessions WHERE conversation_id = ? ORDER BY started DESC LIMIT ? OFFSET ?",
+                (conversation_id, limit, offset),
+            ).fetchall()
+        return [self._talk(r) for r in rows], total
+
+    def talk(self, conversation_id: str, ident: str) -> dict[str, Any] | None:
+        with self._db() as db:
+            row = db.execute(
+                "SELECT * FROM sessions WHERE conversation_id = ? AND key_hash = ?", (conversation_id, ident)
+            ).fetchone()
+        return self._talk(row) if row else None
+
+    def delete_talk(self, conversation_id: str, ident: str) -> bool:
+        with self._db() as db:
+            return self._drop_sessions(db, "conversation_id = ? AND key_hash = ?", (conversation_id, ident)) > 0
+
+    def undelivered(self, source: str, conversation_id: str, since: float, limit: int = 20) -> list[dict[str, Any]]:
+        """Zakończone rozmowy, których ta usługa wyzwalająca jeszcze nie przyjęła."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT * FROM sessions s WHERE conversation_id = ? AND ended IS NOT NULL AND ended >= ? "
+                "AND NOT EXISTS (SELECT 1 FROM delivered d WHERE d.source = ? AND d.key_hash = s.key_hash) "
+                "ORDER BY ended LIMIT ?",
+                (conversation_id, since, source, limit),
+            ).fetchall()
+        return [self._talk(r) for r in rows]
+
+    def mark_delivered(self, source: str, ident: str) -> None:
+        with self._db() as db:
+            db.execute("INSERT OR IGNORE INTO delivered (source, key_hash) VALUES (?, ?)", (source, ident))
 
     def settings(self) -> dict[str, Any]:
         with self._db() as db:
