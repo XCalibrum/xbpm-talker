@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+/** Edytor rozmowy: podwidok ze zwijanymi sekcjami. */
+import { api, humanMessage, ui } from "@xbpm/sdk";
+import { GripVertical, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { HOME, Preview, Spoken, useLoad } from "./common";
+import { useTexts } from "./texts";
+
+const PROCESSES = { path: "/x/talker/process-options", toItem: (p) => ({ id: p.id, label: p.name, to: `/processes/${p.id}` }) };
+const TYPES = ["text", "number", "amount", "date", "time", "phone", "email", "boolean", "choice"];
+const LIMITS = ["max_minutes", "max_parallel", "starts_per_hour", "minutes_per_day", "keep_days"];
+const EMPTY = {
+  name: "", goal: "", fields: [], forbidden: "", greeting: "", language: "pl", mode: "", voice: "",
+  openai_voice: "", speed: 1, style: "", page: { title: "", intro: "", accent: "indigo" }, processes: [],
+  limits: Object.fromEntries(LIMITS.map((k) => [k, null])),
+};
+
+let rows = 0;
+const withRow = (field) => ({ ...field, row: ++rows, options_text: (field.options ?? []).join("\n") });
+
+function Fields({ value, onChange }) {
+  const t = useTexts();
+  const { Button, ChoiceField, InputField, Switch } = ui;
+  const [dragged, setDragged] = useState(null);
+  const change = (row, patch) => onChange(value.map((f) => (f.row === row ? { ...f, ...patch } : f)));
+  const move = (from, to) => {
+    if (from === to || to < 0 || to >= value.length) return;
+    const next = [...value];
+    next.splice(to, 0, ...next.splice(from, 1));
+    onChange(next);
+  };
+  return (
+    <div className="space-y-3">
+      <ul className="space-y-3">
+        {value.map((field, index) => (
+          <li
+            key={field.row}
+            aria-label={field.name || t("field_new")}
+            onDragOver={(e) => dragged !== null && e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              move(dragged, index);
+              setDragged(null);
+            }}
+            className="flex gap-2 rounded-md border border-border p-3"
+          >
+            <button
+              type="button"
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", String(index));
+                setDragged(index);
+              }}
+              onDragEnd={() => setDragged(null)}
+              onKeyDown={(e) => {
+                if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                e.preventDefault();
+                move(index, index + (e.key === "ArrowUp" ? -1 : 1));
+              }}
+              aria-label={`${t("field_move")}: ${field.name || t("field_new")}`}
+              title={t("field_move")}
+              className="cursor-grab self-start rounded p-1 text-muted hover:bg-raised"
+            >
+              <GripVertical size={16} aria-hidden />
+            </button>
+            <div className="min-w-0 flex-1 space-y-3">
+              <InputField label={t("field_name")} required maxLength={80} value={field.name} onChange={(name) => change(field.row, { name })} />
+              <ChoiceField label={t("field_type")} modal value={field.type} onChange={(type) => change(field.row, { type })} choices={TYPES.map((v) => ({ value: v, label: t(`type_${v}`) }))} />
+              {field.type === "choice" && <ui.TextArea mono label={t("field_options")} rows={3} value={field.options_text} onChange={(options_text) => change(field.row, { options_text })} />}
+              <InputField label={t("field_hint")} maxLength={300} value={field.hint} onChange={(hint) => change(field.row, { hint })} />
+              <Switch label={t("field_required")} checked={field.required} onChange={(required) => change(field.row, { required })} />
+            </div>
+            <Button variant="ghost" className="self-start" aria-label={`${t("delete")}: ${field.name || t("field_new")}`} onClick={() => onChange(value.filter((f) => f.row !== field.row))}>
+              <Trash2 size={14} aria-hidden />
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <Button onClick={() => onChange([...value, withRow({ key: "", name: "", type: "text", required: false, hint: "", options: [] })])}>
+        <Plus size={14} aria-hidden />
+        {t("field_add")}
+      </Button>
+    </div>
+  );
+}
+
+function body(value) {
+  return {
+    ...value,
+    speed: Number(value.speed) || 1,
+    fields: value.fields.map(({ row: _row, options_text, ...f }) => ({ ...f, options: options_text.split("\n").map((o) => o.trim()).filter(Boolean) })),
+    processes: value.processes.map((id) => ({ id })),
+  };
+}
+
+export function ConversationEditor() {
+  const t = useTexts();
+  const navigate = useNavigate();
+  const { conversationId } = useParams();
+  const { Card, ChoiceField, FormPage, InputField, Page, PickerField, ProgressIndicator, Segmented, TextArea } = ui;
+  const { data: options, error: optionsError } = useLoad("/x/talker/options");
+  const [value, setValue] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    setValue(null);
+    setError(null);
+    if (!conversationId) return setValue({ ...EMPTY });
+    api(`/x/talker/conversations/${conversationId}`).then(
+      (c) =>
+        setValue({
+          ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, c[k]])),
+          fields: c.fields.map(withRow),
+          processes: c.processes.map((p) => p.id),
+          can_edit: c.can_edit,
+        }),
+      (e) => setError(humanMessage(e)),
+    );
+  }, [conversationId]);
+
+  if (!value || !options) return error || optionsError ? <ui.Alert>{error || optionsError}</ui.Alert> : <ProgressIndicator active />;
+
+  const set = (patch) => setValue((v) => ({ ...v, ...patch }));
+  const page = (patch) => set({ page: { ...value.page, ...patch } });
+  const mode = value.mode || options.mode;
+  const voiceName = (id) => options.voices.find((v) => v.id === id)?.label ?? id;
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { can_edit: _can, ...rest } = value;
+      await api(conversationId ? `/x/talker/conversations/${conversationId}` : "/x/talker/conversations", { method: conversationId ? "PUT" : "POST", body: body(rest) });
+      navigate(HOME, { replace: true });
+    } catch (e) {
+      setError(humanMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // ktoś, komu rozmowę tylko udostępniono
+  if (value.can_edit === false)
+    return (
+      <Page title={value.name} crumbs={[{ label: "Talker", to: HOME }]}>
+        <Card title={t("talk")} collapseKey="talker.read">
+          <p className="whitespace-pre-wrap break-words text-sm">{value.goal}</p>
+          <ul className="list-disc pl-5 text-sm">
+            {value.fields.map((f) => (
+              <li key={f.row}>{f.name}</li>
+            ))}
+          </ul>
+        </Card>
+      </Page>
+    );
+
+  return (
+    <FormPage
+      title={conversationId ? value.name : t("new_title")}
+      crumbs={[{ label: "Talker", to: HOME }]}
+      cancelTo={HOME}
+      submitLabel={conversationId ? t("save") : t("create")}
+      busy={busy}
+      errors={error ? [error] : []}
+      onSubmit={save}
+    >
+      <InputField label={t("name")} required maxLength={100} value={value.name} onChange={(name) => set({ name })} />
+
+      <Card title={t("talk")} collapseKey="talker.form.talk">
+        <div className="space-y-4">
+          <TextArea label={t("goal")} rows={4} value={value.goal} onChange={(goal) => set({ goal })} />
+          <TextArea label={t("forbidden")} rows={3} value={value.forbidden} onChange={(forbidden) => set({ forbidden })} />
+          <TextArea label={t("greeting")} rows={2} value={value.greeting} onChange={(greeting) => set({ greeting })} />
+          <Spoken text={value.greeting} />
+          {mode === "local" && <Preview text={value.greeting} voice={value.voice} speed={Number(value.speed) || 1} label={t("listen_greeting")} />}
+        </div>
+      </Card>
+
+      <Card title={t("fields")} collapseKey="talker.form.fields">
+        <Fields value={value.fields} onChange={(fields) => set({ fields })} />
+      </Card>
+
+      <Card title={t("voice_section")} collapseKey="talker.form.voice">
+        <div className="space-y-4">
+          <Segmented
+            label={t("mode")}
+            value={value.mode || "default"}
+            onChange={(m) => set({ mode: m === "default" ? "" : m })}
+            options={[{ value: "default", label: `${t("by_settings")} (${t(options.mode)})` }, { value: "local", label: t("local") }, { value: "openai", label: t("openai") }]}
+          />
+          {mode === "local" ? (
+            <>
+              <ChoiceField
+                label={t("voice")}
+                modal
+                value={value.voice || "default"}
+                onChange={(v) => set({ voice: v === "default" ? "" : v })}
+                choices={[
+                  { value: "default", label: `${t("by_settings")} (${voiceName(options.voice)})` },
+                  ...options.voices.map((v) => ({ value: v.id, label: v.label, detail: v.ready ? undefined : t("not_installed") })),
+                ]}
+              />
+              <InputField label={t("speed")} type="number" min={0.7} max={1.4} step={0.05} value={String(value.speed)} onChange={(speed) => set({ speed })} />
+              <Preview text={value.greeting.trim() || t("sample")} voice={value.voice} speed={Number(value.speed) || 1} label={t("listen_voice")} />
+            </>
+          ) : (
+            <InputField label={t("openai_voice")} maxLength={40} info={t("openai_no_preview")} value={value.openai_voice} onChange={(openai_voice) => set({ openai_voice })} />
+          )}
+          <TextArea label={t("style")} rows={3} value={value.style} onChange={(style) => set({ style })} />
+        </div>
+      </Card>
+
+      <Card title={t("page")} collapseKey="talker.form.page">
+        <div className="space-y-4">
+          <InputField label={t("page_title")} maxLength={120} value={value.page.title} onChange={(title) => page({ title })} />
+          <TextArea label={t("page_intro")} rows={3} value={value.page.intro} onChange={(intro) => page({ intro })} />
+          <Segmented label={t("accent")} value={value.page.accent} onChange={(accent) => page({ accent })} options={options.accents.map((a) => ({ value: a, label: t(`accent_${a}`) }))} />
+        </div>
+      </Card>
+
+      <Card title={t("processes")} info={t("processes_info")} collapseKey="talker.form.processes">
+        <PickerField modalOnly label={t("processes")} source={PROCESSES} value={value.processes} onChange={(processes) => set({ processes })} addLabel={t("process_add")} empty={<p className="text-sm text-muted">{t("process_none")}</p>} />
+      </Card>
+
+      <Card title={t("limits")} info={t("limits_info")} collapseKey="talker.form.limits">
+        <div className="space-y-3">
+          {LIMITS.map((key) => (
+            <InputField
+              key={key}
+              label={t(key)}
+              type="number"
+              min={1}
+              placeholder={String(options.limits[key])}
+              value={value.limits[key] === null ? "" : String(value.limits[key])}
+              onChange={(v) => set({ limits: { ...value.limits, [key]: v === "" ? null : Number(v) } })}
+            />
+          ))}
+        </div>
+      </Card>
+    </FormPage>
+  );
+}

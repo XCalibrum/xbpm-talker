@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: Apache-2.0
+"""API dodatku pod ``/api/x/talker``.
+
+Rozmowę tworzy osoba z prawem do zarządzania procesami. Widzi ją właściciel, administrator i wskazani użytkownicy
+(okno udostępniania XBPM), zmienia właściciel albo administrator. Ustawienia zmienia administrator
+(``settings.manage``). Procesy rozmowy będą działać z prawami właściciela, więc to on musi mieć do nich dostęp.
+"""
+
+from __future__ import annotations
+
+import base64
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from talker_addon.model import ACCENTS, ConversationIn, Settings
+from talker_addon.speech import PIPER_VOICES, SUPERTONIC_VOICES, VOICES, Speech
+from talker_addon.spoken import spoken
+from talker_addon.store import Store
+
+
+class SpokenIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(max_length=600)
+
+
+class PreviewIn(SpokenIn):
+    voice: str = ""
+    speed: float = Field(1.0, ge=0.7, le=1.4)
+
+
+def voice_label(voice: str) -> str:
+    kind, name = voice.split(":", 1)
+    if kind == "supertonic":
+        return f"Supertonic {int(name) + 1:02d}"
+    return f"Piper {name.split('-')[1]}"
+
+
+def create_router(host: Any) -> APIRouter:
+    store = Store(host.data_dir)
+    speech = Speech(host.data_dir)
+    router = APIRouter(tags=["talker"])
+    router.speech = speech  # type: ignore[attr-defined]
+    router.store = store  # type: ignore[attr-defined]
+    session = Depends(host.db_session)
+    user = Depends(host.current_user)
+    author = Depends(host.require("process.manage"))
+    manage = Depends(host.require("settings.manage"))
+    server_admin = Depends(host.admin)
+
+    def settings() -> Settings:
+        return Settings.model_validate(store.settings())
+
+    def view(actor: Any, ident: str) -> dict[str, Any]:
+        row = store.conversation(ident)
+        if row is None or not host.can_view(actor, ident, row["owner_id"], row["visibility"]):
+            raise host.error("Nie ma takiej rozmowy albo nie masz do niej dostępu.", 404)
+        return row
+
+    def edit(actor: Any, ident: str) -> dict[str, Any]:
+        row = view(actor, ident)
+        if not host.can_edit(actor, row["owner_id"]):
+            raise host.error("Rozmowę zmienia jej właściciel albo administrator.", 403)
+        return row
+
+    def public(actor: Any, row: dict[str, Any]) -> dict[str, Any]:
+        return {**row, "can_edit": host.can_edit(actor, row["owner_id"])}
+
+    async def checked_processes(
+        s: AsyncSession, actor: Any, owner_id: str, body: ConversationIn, before: dict[str, Any] | None
+    ) -> list[dict[str, str]]:
+        """Nowo dodany proces musi widzieć i ten, kto go dodaje, i właściciel. Nazwę bierzemy z XBPM."""
+        kept = {p["id"]: p["name"] for p in (before or {}).get("processes", [])}
+        owner = actor if owner_id == actor.user_id else await host.principal(s, owner_id)
+        result: list[dict[str, str]] = []
+        for ref in body.processes:
+            if any(p["id"] == ref.id for p in result):
+                continue
+            if ref.id in kept:
+                result.append({"id": ref.id, "name": kept[ref.id]})
+                continue
+            found = await host.process(s, actor, ref.id)
+            theirs = await host.process(s, owner, ref.id) if found and owner else None
+            if not found or not theirs or not theirs["startable"]:
+                raise host.error("Tego procesu nie da się dodać: właściciel rozmowy nie może go uruchomić.")
+            result.append({"id": ref.id, "name": theirs["name"]})
+        return result
+
+    async def data_of(
+        s: AsyncSession, actor: Any, owner_id: str, body: ConversationIn, before: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        data = body.model_dump()
+        data["processes"] = await checked_processes(s, actor, owner_id, body, before)
+        return data
+
+    # ------------------------------------------------------------ rozmowy
+
+    @router.get("/conversations")
+    async def conversations(
+        q: str = "", limit: int = Query(20, ge=1, le=1000), offset: int = Query(0, ge=0), actor: Any = user
+    ) -> dict[str, Any]:
+        needle = q.strip().casefold()
+        default_mode = settings().mode
+        found = [
+            {
+                **{k: r[k] for k in ("id", "name", "visibility", "updated")},
+                "mode": r["mode"] or default_mode,
+                "fields": len(r["fields"]),
+                "can_edit": host.can_edit(actor, r["owner_id"]),
+            }
+            for r in store.conversations()
+            if needle in r["name"].casefold() and host.can_view(actor, r["id"], r["owner_id"], r["visibility"])
+        ]
+        return {"items": found[offset : offset + limit], "total": len(found)}
+
+    @router.post("/conversations", status_code=201)
+    async def add(body: ConversationIn, actor: Any = author, s: AsyncSession = session) -> dict[str, Any]:
+        data = await data_of(s, actor, actor.user_id, body, None)
+        ident = store.add(actor.user_id, data)
+        try:
+            host.record_audit(s, "conversation_create", ident, {"name": data["name"]}, actor_id=actor.user_id)
+            await s.commit()
+        except BaseException:
+            store.delete(ident)
+            raise
+        return public(actor, view(actor, ident))
+
+    @router.get("/conversations/{ident}")
+    async def detail(ident: str, actor: Any = user) -> dict[str, Any]:
+        return public(actor, view(actor, ident))
+
+    @router.put("/conversations/{ident}")
+    async def change(
+        ident: str, body: ConversationIn, actor: Any = author, s: AsyncSession = session
+    ) -> dict[str, Any]:
+        row = edit(actor, ident)
+        data = await data_of(s, actor, row["owner_id"], body, row)
+        store.save(ident, data)
+        host.record_audit(
+            s,
+            "conversation_update",
+            ident,
+            {"name": data["name"], "processes": [p["id"] for p in data["processes"]]},
+            actor_id=actor.user_id,
+        )
+        await s.commit()
+        return public(actor, view(actor, ident))
+
+    @router.delete("/conversations/{ident}", status_code=204)
+    async def delete(ident: str, actor: Any = user, s: AsyncSession = session) -> None:
+        row = edit(actor, ident)
+        host.record_audit(s, "conversation_delete", ident, {"name": row["name"]}, actor_id=actor.user_id)
+        await s.commit()
+        store.delete(ident)
+
+    @router.get("/process-options")
+    async def process_options(
+        q: str = "",
+        ids: str = "",
+        limit: int = Query(20, ge=1, le=200),
+        offset: int = Query(0, ge=0),
+        actor: Any = author,
+        s: AsyncSession = session,
+    ) -> dict[str, Any]:
+        if ids:
+            found = [await host.process(s, actor, i) for i in ids.split(",")[:200]]
+            items = [{"id": p["id"], "name": p["name"]} for p in found if p]
+            return {"items": items, "total": len(items)}
+        result: dict[str, Any] = await host.processes(s, actor, q, limit, offset)
+        return result
+
+    # ------------------------------------------------------------ głos
+
+    @router.get("/options")
+    async def options(_: Any = user) -> dict[str, Any]:
+        """To, czego potrzebuje edytor rozmowy: wartości domyślne i głosy."""
+        current = settings()
+        piper = current.piper.model_dump()
+        return {
+            "mode": current.mode,
+            "voice": current.voice,
+            "limits": current.limits.model_dump(),
+            "accents": list(ACCENTS),
+            "voices": [{"id": v, "label": voice_label(v), "ready": speech.ready(v, piper)} for v in VOICES],
+        }
+
+    @router.post("/spoken")
+    async def read_as(body: SpokenIn, _: Any = user) -> dict[str, str]:
+        """Jak agent przeczyta tekst: liczby, daty i kwoty słownie."""
+        return {"text": spoken(body.text, settings().hour_style)}
+
+    @router.post("/preview")
+    async def preview(body: PreviewIn, _: Any = author) -> dict[str, str]:
+        current = settings()
+        read, audio = await speech.say(
+            body.text,
+            body.voice or current.voice,
+            speed=body.speed,
+            hour_style=current.hour_style,
+            piper=current.piper.model_dump(),
+        )
+        return {"spoken": read, "audio": base64.b64encode(audio).decode()}
+
+    # ------------------------------------------------------------ ustawienia
+
+    async def credential_name(s: AsyncSession, actor: Any, credential_id: str) -> str:
+        """Nazwę widzi tylko osoba z prawem do poświadczeń."""
+        if not credential_id or not actor.can("credential.manage"):
+            return ""
+        found = await host.api_credentials(s, actor, limit=200)
+        return next((c["name"] for c in found["items"] if c["id"] == credential_id), "")
+
+    async def settings_view(s: AsyncSession, actor: Any, current: Settings) -> dict[str, Any]:
+        return {
+            **current.model_dump(),
+            "credential_name": await credential_name(s, actor, current.openai.credential_id),
+            "components": speech.status(),
+            "voices": [{"id": v, "label": voice_label(v)} for v in VOICES],
+            "counts": {"supertonic": SUPERTONIC_VOICES, "piper": len(PIPER_VOICES)},
+            "data_dir": str(host.data_dir),
+        }
+
+    @router.get("/settings")
+    async def get_settings(actor: Any = manage, s: AsyncSession = session) -> dict[str, Any]:
+        return await settings_view(s, actor, settings())
+
+    @router.put("/settings")
+    async def put_settings(body: Settings, actor: Any = manage, s: AsyncSession = session) -> dict[str, Any]:
+        credential = body.openai.credential_id
+        if credential and credential != settings().openai.credential_id:
+            await host.check_api_credential(s, actor, credential)
+        store.save_settings(body.model_dump())
+        host.record_audit(
+            s,
+            "settings_update",
+            "settings",
+            {"mode": body.mode, "piper_url": body.piper.url, "credential_id": credential},
+            actor_id=actor.user_id,
+        )
+        await s.commit()
+        return await settings_view(s, actor, body)
+
+    @router.get("/credential-options")
+    async def credential_options(
+        q: str = "",
+        ids: str = "",
+        limit: int = Query(20, ge=1, le=100),
+        offset: int = Query(0, ge=0),
+        actor: Any = manage,
+        s: AsyncSession = session,
+    ) -> dict[str, Any]:
+        if ids:
+            name = await credential_name(s, actor, ids)
+            return {"items": [{"id": ids, "name": name}] if name else [], "total": 1 if name else 0}
+        result: dict[str, Any] = await host.api_credentials(s, actor, q, limit, offset)
+        return result
+
+    @router.post("/components/{component}", status_code=202)
+    async def install(component: str, actor: Any = server_admin, s: AsyncSession = session) -> dict[str, Any]:
+        """Pobranie bibliotek i modelu to uruchomienie obcego kodu na serwerze, dlatego tylko administrator serwera."""
+        await speech.install(component)
+        host.record_audit(s, "component_install", component, {}, actor_id=actor.user_id)
+        await s.commit()
+        return {"components": speech.status()}
+
+    @router.delete("/components/{component}")
+    async def remove(component: str, actor: Any = server_admin, s: AsyncSession = session) -> dict[str, Any]:
+        await speech.remove(component)
+        host.record_audit(s, "component_remove", component, {}, actor_id=actor.user_id)
+        await s.commit()
+        return {"components": speech.status()}
+
+    @router.post("/piper/check")
+    async def check_piper(_: Any = manage) -> dict[str, Any]:
+        return {"voices": await speech.check_piper(settings().piper.model_dump())}
+
+    # ------------------------------------------------------------ punkty zaczepienia XBPM
+
+    async def get_shared(ident: str) -> dict[str, Any] | None:
+        row = store.conversation(ident)
+        return {k: row[k] for k in ("owner_id", "name", "visibility")} if row else None
+
+    async def set_visibility(ident: str, visibility: str) -> None:
+        store.set_visibility(ident, visibility)
+
+    async def find_ids(prefix: str) -> list[str]:
+        return [r["id"] for r in store.conversations() if r["id"].startswith(prefix)]
+
+    async def credential_usage(_s: AsyncSession, credential_id: str) -> list[str]:
+        return ["Talker: ustawienia"] if settings().openai.credential_id == credential_id else []
+
+    async def uninstall(_s: AsyncSession, _actor: Any) -> None:
+        speech.stop()
+
+    router.share_kinds = {  # type: ignore[attr-defined]
+        "conversation": {"label": "rozmowa", "get": get_shared, "set_visibility": set_visibility, "find": find_ids}
+    }
+    router.credential_usage = credential_usage  # type: ignore[attr-defined]
+    router.uninstall = uninstall  # type: ignore[attr-defined]
+    return router

@@ -1,0 +1,436 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Głos i słuch trybu lokalnego: instalacja na żądanie i synteza mowy.
+
+- Supertonic 3 (10 głosów) przez ``sherpa-onnx``, w procesie XBPM.
+- Parakeet TDT 0.6B v3 przez ``onnx-asr``, w procesie XBPM (słuchanie, od etapu strony rozmowy).
+- Piper (GPL) jako osobny program: serwer HTTP instalowany przyciskiem i uruchamiany przez dodatek albo własny serwer
+  pod podanym adresem. Dodatek go nie importuje i nie ma go w paczce.
+
+Wszystko trafia do katalogu danych dodatku. Bez Internetu: paczki ``*.whl`` w ``offline/wheels`` i archiwum modelu
+w ``offline``.
+
+Do syntezy prowadzi tylko ``Speech.say``, a ono zawsze najpierw zapisuje liczby słowami.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import atexit
+import hashlib
+import importlib
+import io
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import wave
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+from app.core.errors import DomainError
+
+from talker_addon.spoken import spoken
+
+log = logging.getLogger("abpm.talker")
+
+SUPERTONIC_VOICES = 10
+PIPER_VOICES = ("pl_PL-gosia-medium", "pl_PL-darkman-medium", "pl_PL-mc_speech-medium")
+DEFAULT_VOICE = "supertonic:7"
+VOICES = tuple(f"supertonic:{i}" for i in range(SUPERTONIC_VOICES)) + tuple(f"piper:{v}" for v in PIPER_VOICES)
+
+SUPERTONIC_MODEL = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+SUPERTONIC_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/{SUPERTONIC_MODEL}.tar.bz2"
+SUPERTONIC_SHA256 = "82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427"
+SUPERTONIC_STEPS = 8
+PARAKEET_MODEL = "nemo-parakeet-tdt-0.6b-v3"
+
+SHERPA_PACKAGES = ("sherpa-onnx==2.0.4", "numpy")
+ASR_PACKAGES = ("onnx-asr[cpu,hub]==0.13.0",)
+PIPER_PACKAGES = ("piper-tts[http]==1.9.3",)
+
+#: id: (etykieta, ile pobiera się w MB)
+COMPONENTS = {
+    "supertonic": ("Supertonic 3 (OpenRAIL-M)", 200),
+    "parakeet": ("NVIDIA Parakeet TDT 0.6B v3 (CC BY 4.0)", 800),
+    "piper": ("Piper (GPL-3.0, osobny program)", 300),
+}
+PIPER_PORT = 5710
+MAX_AUDIO = 25 * 1024 * 1024
+
+
+def _fail(code: str, message: str, status: int = 422) -> DomainError:
+    return DomainError(f"talker.{code}", message, status_code=status)
+
+
+def _pip(target: Path, packages: tuple[str, ...], wheels: Path) -> None:
+    local = ["--no-index", "--find-links", str(wheels)] if any(wheels.glob("*.whl")) else []
+    done = subprocess.run(  # noqa: S603 - stałe argumenty, żadnych danych od użytkownika
+        [sys.executable, "-m", "pip", "install", "--upgrade", "--target", str(target), *local, *packages],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=1800,
+    )
+    if done.returncode:
+        log.error("Instalacja bibliotek Talkera nieudana: %s", done.stderr[-4000:])
+        raise _fail("pip", "Nie udało się zainstalować bibliotek (szczegóły w logu serwera).")
+
+
+def _download(url: str, target: Path, sha256: str) -> None:
+    digest = hashlib.sha256()
+    with httpx.stream("GET", url, follow_redirects=True, timeout=120) as response:
+        response.raise_for_status()
+        with target.open("wb") as out:
+            for chunk in response.iter_bytes(1 << 20):
+                digest.update(chunk)
+                out.write(chunk)
+    if digest.hexdigest() != sha256:
+        target.unlink(missing_ok=True)
+        raise _fail("checksum", "Pobrany model jest uszkodzony albo inny niż oczekiwany. Spróbuj ponownie.")
+
+
+def _use(site: Path) -> None:
+    if str(site) not in sys.path:
+        sys.path.append(str(site))  # na końcu: biblioteki aplikacji mają pierwszeństwo
+        importlib.invalidate_caches()
+
+
+def wav_bytes(samples: Any, rate: int) -> bytes:
+    numpy = importlib.import_module("numpy")
+    pcm = (numpy.clip(numpy.asarray(samples, dtype="float32"), -1.0, 1.0) * 32767).astype("<i2")
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm.tobytes())
+    return out.getvalue()
+
+
+Synthesizer = Callable[[str, int, float], bytes]
+
+
+def _load_supertonic(site: Path, model: Path) -> Synthesizer:
+    _use(site)
+    sherpa = importlib.import_module("sherpa_onnx")
+    config = sherpa.OfflineTtsConfig(
+        model=sherpa.OfflineTtsModelConfig(
+            supertonic=sherpa.OfflineTtsSupertonicModelConfig(
+                duration_predictor=str(model / "duration_predictor.int8.onnx"),
+                text_encoder=str(model / "text_encoder.int8.onnx"),
+                vector_estimator=str(model / "vector_estimator.int8.onnx"),
+                vocoder=str(model / "vocoder.int8.onnx"),
+                tts_json=str(model / "tts.json"),
+                unicode_indexer=str(model / "unicode_indexer.bin"),
+                voice_style=str(model / "voice.bin"),
+            ),
+            num_threads=4,
+            provider="cpu",
+        )
+    )
+    engine = sherpa.OfflineTts(config)
+
+    def synthesize(text: str, voice: int, speed: float) -> bytes:
+        options = sherpa.GenerationConfig()
+        options.sid = voice
+        options.speed = speed
+        options.num_steps = SUPERTONIC_STEPS
+        options.extra = {"lang": "pl"}
+        audio = engine.generate(text, options)
+        if not len(audio.samples):
+            raise _fail("synthesis", "Nie udało się wygenerować głosu (szczegóły w logu serwera).", 502)
+        return wav_bytes(audio.samples, audio.sample_rate)
+
+    return synthesize
+
+
+def _load_parakeet(site: Path, model: Path) -> Any:
+    """Wczytuje model, a gdy katalogu jeszcze nie ma, pobiera go."""
+    _use(site)
+    onnx_asr = importlib.import_module("onnx_asr")
+    return onnx_asr.load_model(PARAKEET_MODEL, model, quantization="int8")
+
+
+class Speech:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        pip: Callable[[Path, tuple[str, ...], Path], None] = _pip,
+        download: Callable[[str, Path, str], None] = _download,
+        load_supertonic: Callable[[Path, Path], Synthesizer] = _load_supertonic,
+        load_parakeet: Callable[[Path, Path], Any] = _load_parakeet,
+    ) -> None:
+        self.root = root
+        self.offline = root / "offline"
+        self.voices_dir = root / "piper-voices"
+        self._pip = pip
+        self._download = download
+        self._load_supertonic = load_supertonic
+        self._load_parakeet = load_parakeet
+        self._supertonic: Synthesizer | None = None
+        self._jobs: dict[str, asyncio.Task[None]] = {}
+        self._errors: dict[str, str] = {}
+        self._lock = asyncio.Lock()
+        self._server: subprocess.Popen[bytes] | None = None
+        self._server_lock = asyncio.Lock()
+        self.port = PIPER_PORT
+        atexit.register(self.stop)
+
+    # ------------------------------------------------------------ instalacja
+
+    def installed(self, component: str) -> bool:
+        return (self.root / f"{component}.installed").is_file()
+
+    def installing(self, component: str) -> bool:
+        job = self._jobs.get(component)
+        return job is not None and not job.done()
+
+    def status(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": key,
+                "label": label,
+                "download_mb": mb,
+                "installed": self.installed(key),
+                "installing": self.installing(key),
+                "error": self._errors.get(key, ""),
+            }
+            for key, (label, mb) in COMPONENTS.items()
+        ]
+
+    def _known(self, component: str) -> None:
+        if component not in COMPONENTS:
+            raise _fail("component", "Nie ma takiego składnika.")
+        if self.installing(component):
+            raise _fail("busy", "Instalacja jeszcze trwa.", 409)
+
+    async def install(self, component: str) -> None:
+        """W tle, postęp pokazuje ``status``."""
+        self._known(component)
+        self._errors.pop(component, None)
+        self._jobs[component] = asyncio.create_task(self._run(component))
+
+    async def wait(self) -> None:
+        for job in list(self._jobs.values()):
+            await job
+
+    async def _run(self, component: str) -> None:
+        try:
+            await asyncio.to_thread(getattr(self, f"_install_{component}"))
+            (self.root / f"{component}.installed").write_text("1", encoding="utf-8")
+        except DomainError as exc:
+            self._errors[component] = exc.message
+        except Exception:
+            log.exception("Instalacja składnika %s nieudana", component)
+            self._errors[component] = "Instalacja nie powiodła się (szczegóły w logu serwera)."
+
+    def _libraries(self, folder: str, packages: tuple[str, ...]) -> Path:
+        """Osobny katalog na silnik: załadowanych bibliotek nie da się nadpisać w działającym procesie (Windows)."""
+        site = self.root / folder
+        name, version = packages[0].split("==")
+        marker = f"{name.split('[')[0].replace('-', '_')}-{version}.dist-info"
+        if not (site / marker).is_dir():
+            self.offline.mkdir(parents=True, exist_ok=True)
+            self._pip(site, packages, self.offline / "wheels")
+        return site
+
+    def _install_supertonic(self) -> None:
+        site = self._libraries("site-sherpa", SHERPA_PACKAGES)
+        target = self.root / "supertonic"
+        if not (target / "voice.bin").is_file():
+            self.offline.mkdir(parents=True, exist_ok=True)
+            archive = self.offline / f"{SUPERTONIC_MODEL}.tar.bz2"
+            if not archive.is_file():
+                part = archive.with_suffix(".part")
+                self._download(SUPERTONIC_URL, part, SUPERTONIC_SHA256)
+                part.replace(archive)
+            staging = self.root / "supertonic.part"
+            shutil.rmtree(staging, ignore_errors=True)
+            with tarfile.open(archive) as packed:
+                packed.extractall(staging, filter="data")
+            shutil.rmtree(target, ignore_errors=True)
+            (staging / SUPERTONIC_MODEL).rename(target)
+            shutil.rmtree(staging, ignore_errors=True)
+            archive.unlink(missing_ok=True)
+        self._load_supertonic(site, target)  # sprawdzenie, że się ładuje
+
+    def _install_parakeet(self) -> None:
+        site = self._libraries("site-asr", ASR_PACKAGES)
+        target = self.root / "parakeet"
+        if not target.is_dir():
+            staging = self.root / "parakeet.part"
+            shutil.rmtree(staging, ignore_errors=True)
+            self._load_parakeet(site, staging)
+            staging.rename(target)
+        else:
+            self._load_parakeet(site, target)
+
+    def _install_piper(self) -> None:
+        site = self._libraries("site-piper", PIPER_PACKAGES)
+        self.voices_dir.mkdir(parents=True, exist_ok=True)
+        missing = [v for v in PIPER_VOICES if not (self.voices_dir / f"{v}.onnx.json").is_file()]
+        if not missing:
+            return
+        done = subprocess.run(  # noqa: S603 - stałe argumenty
+            [sys.executable, "-m", "piper_tts.download_voices", *missing, "--download-dir", str(self.voices_dir)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=1800,
+            env={**os.environ, "PYTHONPATH": str(site)},
+            cwd=self.voices_dir,
+        )
+        if done.returncode:
+            log.error("Pobieranie głosów Pipera nieudane: %s", done.stderr[-4000:])
+            raise _fail("voices", "Nie udało się pobrać głosów Pipera (szczegóły w logu serwera).")
+
+    async def remove(self, component: str) -> None:
+        """Kasuje model i głosy. Biblioteki zostają: załadowanych plików nie da się usunąć (Windows)."""
+        self._known(component)
+        async with self._lock:
+            (self.root / f"{component}.installed").unlink(missing_ok=True)
+            if component == "supertonic":
+                self._supertonic = None
+            if component == "piper":
+                self.stop()
+            folder = self.voices_dir if component == "piper" else self.root / component
+            await asyncio.to_thread(shutil.rmtree, folder, True)
+
+    # ------------------------------------------------------------ serwer Pipera
+
+    @property
+    def local_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    async def _responds(self, url: str) -> list[str] | None:
+        try:
+            async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+                response = await client.get(f"{url}/voices")
+            response.raise_for_status()
+            return sorted(response.json())
+        except (httpx.HTTPError, ValueError):
+            return None
+
+    async def _start_server(self) -> None:
+        async with self._server_lock:
+            # działający serwer (także z drugiego węzła XBPM) zostaje w użyciu
+            if await self._responds(self.local_url) is not None:
+                return
+            if not self.installed("piper"):
+                raise _fail("missing", "Piper nie jest zainstalowany. Zrób to w Ustawieniach, zakładka Dodatki.", 409)
+            self.stop()
+            logfile = (self.root / "piper.log").open("wb")
+            try:
+                self._server = subprocess.Popen(  # noqa: S603 - stałe argumenty
+                    [
+                        sys.executable,
+                        "-m",
+                        "piper_tts.http_server",
+                        "--host",
+                        "127.0.0.1",
+                        "--port",
+                        str(self.port),
+                        "-m",
+                        PIPER_VOICES[0],
+                        "--data-dir",
+                        str(self.voices_dir),
+                    ],
+                    stdout=logfile,
+                    stderr=logfile,
+                    env={**os.environ, "PYTHONPATH": str(self.root / "site-piper")},
+                    cwd=self.voices_dir,
+                )
+            finally:
+                logfile.close()
+            for _ in range(120):
+                if self._server.poll() is not None:
+                    break
+                if await self._responds(self.local_url) is not None:
+                    return
+                await asyncio.sleep(0.5)
+            self.stop()
+            raise _fail("piper", "Serwer Pipera nie wystartował (szczegóły w piper.log w danych dodatku).", 502)
+
+    def stop(self) -> None:
+        if self._server is not None and self._server.poll() is None:
+            self._server.terminate()
+            try:
+                self._server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self._server.kill()
+        self._server = None
+
+    async def check_piper(self, piper: dict[str, str]) -> list[str]:
+        """Głosy, które pokazuje serwer Pipera (własny albo uruchamiany przez dodatek)."""
+        if piper.get("source") == "server":
+            url = piper.get("url", "").rstrip("/")
+        else:
+            await self._start_server()
+            url = self.local_url
+        voices = await self._responds(url)
+        if voices is None:
+            raise _fail("piper", "Serwer Pipera nie odpowiada pod tym adresem.", 502)
+        return voices
+
+    async def _piper(self, text: str, voice: str, speed: float, piper: dict[str, str]) -> bytes:
+        if piper.get("source") == "server":
+            url = piper.get("url", "").rstrip("/")
+            if not url:
+                raise _fail("piper", "Podaj adres serwera Pipera w Ustawieniach, zakładka Dodatki.", 409)
+        else:
+            await self._start_server()
+            url = self.local_url
+        body = {"text": text, "voice": voice, "length_scale": round(1 / speed, 3)}
+        try:
+            async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
+                for path in ("/synthesize", "/"):  # starsze wersje piper-tts mają tylko „/”
+                    async with client.stream("POST", url + path, json=body) as response:
+                        if response.status_code in (404, 405) and path != "/":
+                            continue
+                        response.raise_for_status()
+                        audio = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            audio += chunk
+                            if len(audio) > MAX_AUDIO:
+                                raise _fail("piper", "Serwer Pipera zwrócił za duże nagranie.", 502)
+                        break
+        except httpx.HTTPError:
+            log.warning("Serwer Pipera nie odpowiada", exc_info=True)
+            raise _fail("piper", "Serwer Pipera nie odpowiada pod tym adresem.", 502) from None
+        if not audio.startswith(b"RIFF"):
+            raise _fail("piper", "Serwer Pipera nie zwrócił nagrania WAV.", 502)
+        return bytes(audio)
+
+    # ------------------------------------------------------------ synteza
+
+    def ready(self, voice: str, piper: dict[str, str]) -> bool:
+        if voice.startswith("piper:"):
+            return self.installed("piper") or (piper.get("source") == "server" and bool(piper.get("url")))
+        return self.installed("supertonic")
+
+    def _speak(self, text: str, voice: int, speed: float) -> bytes:
+        if self._supertonic is None:
+            self._supertonic = self._load_supertonic(self.root / "site-sherpa", self.root / "supertonic")
+        return self._supertonic(text, voice, speed)
+
+    async def say(
+        self, text: str, voice: str, *, speed: float, hour_style: str, piper: dict[str, str]
+    ) -> tuple[str, bytes]:
+        """Jedyna droga do syntezy. Zwraca to, co zostało przeczytane (liczby słowami), i nagranie WAV."""
+        if voice not in VOICES:
+            raise _fail("voice", "Nie ma takiego głosu.")
+        read = spoken(text, hour_style)
+        if not read:
+            raise _fail("empty", "Nie ma czego przeczytać.")
+        kind, name = voice.split(":", 1)
+        if kind == "piper":
+            return read, await self._piper(read, name, speed, piper)
+        if not self.installed("supertonic"):
+            raise _fail("missing", "Supertonic nie jest zainstalowany. Zrób to w Ustawieniach, zakładka Dodatki.", 409)
+        async with self._lock:  # jeden model w pamięci, nagrania po kolei
+            return read, await asyncio.to_thread(self._speak, read, int(name), speed)

@@ -1,0 +1,16 @@
+XBPM Talker (the Talker add-on for XBPM)
+Copyright 2026 Calibrum Sp. z o.o.
+
+Licensed under the Apache License, Version 2.0.
+
+web/index.js contains icons from Lucide (https://lucide.dev), ISC License,
+Copyright (c) Lucide Contributors.
+
+The package contains no speech models and no third-party speech libraries. They are downloaded on request to the
+data folder of the add-on, under their own licenses:
+- Supertonic 3 model, OpenRAIL-M (use restrictions), https://huggingface.co/Supertone
+- sherpa-onnx, Apache License 2.0
+- NVIDIA Parakeet TDT 0.6B v3, CC BY 4.0
+- onnx-asr, MIT
+- Piper (piper-tts), GPL-3.0, installed separately and run as a separate program. Talker does not import it.
+- Piper Polish voices (rhasspy/piper-voices), see the license of each voice

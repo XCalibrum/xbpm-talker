@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Kształt rozmowy i ustawień dodatku, sprawdzany na serwerze."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Literal
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from talker_addon.speech import DEFAULT_VOICE, VOICES
+
+Mode = Literal["local", "openai"]
+FieldType = Literal["text", "number", "date", "time", "boolean", "choice", "amount", "phone", "email"]
+ACCENTS = ("indigo", "blue", "green", "orange", "rose", "slate")
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Limits(_Body):
+    """``None`` w rozmowie: obowiązuje wartość z ustawień dodatku."""
+
+    max_minutes: int | None = Field(None, ge=1, le=60)
+    max_parallel: int | None = Field(None, ge=1, le=20)
+    starts_per_hour: int | None = Field(None, ge=1, le=100)
+    minutes_per_day: int | None = Field(None, ge=1, le=1440)
+    keep_days: int | None = Field(None, ge=1, le=3650)
+
+
+DEFAULT_LIMITS = {"max_minutes": 10, "max_parallel": 3, "starts_per_hour": 10, "minutes_per_day": 120, "keep_days": 30}
+
+
+class Wanted(_Body):
+    """Czego agent ma się dowiedzieć."""
+
+    key: str = Field("", max_length=60)
+    name: str = Field(min_length=1, max_length=80)
+    type: FieldType = "text"
+    required: bool = False
+    hint: str = Field("", max_length=300)
+    options: list[str] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def _choices(self) -> Wanted:
+        self.options = [o.strip()[:80] for o in self.options if o.strip()] if self.type == "choice" else []
+        if self.type == "choice" and len(self.options) < 2:
+            raise ValueError(f"Pole „{self.name}” potrzebuje co najmniej dwóch opcji.")
+        return self
+
+
+def slug(name: str) -> str:
+    plain = unicodedata.normalize("NFKD", name.replace("ł", "l").replace("Ł", "L"))
+    plain = plain.encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "_", plain).strip("_")[:50] or "pole"
+
+
+class Page(_Body):
+    """Wygląd strony rozmowy."""
+
+    title: str = Field("", max_length=120)
+    intro: str = Field("", max_length=4000)
+    accent: Literal["indigo", "blue", "green", "orange", "rose", "slate"] = "indigo"
+
+
+class ProcessRef(_Body):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field("", max_length=200)
+
+
+class ConversationIn(_Body):
+    name: str = Field(min_length=1, max_length=100)
+    goal: str = Field("", max_length=4000)
+    fields: list[Wanted] = Field(default_factory=list, max_length=30)
+    forbidden: str = Field("", max_length=4000)
+    greeting: str = Field("", max_length=600)
+    language: Literal["pl"] = "pl"
+    #: pusty tryb i głos: z ustawień dodatku
+    mode: Literal["", "local", "openai"] = ""
+    voice: str = ""
+    openai_voice: str = Field("", max_length=40)
+    speed: float = Field(1.0, ge=0.7, le=1.4)
+    style: str = Field("", max_length=2000)
+    page: Page = Field(default_factory=Page)
+    processes: list[ProcessRef] = Field(default_factory=list, max_length=20)
+    limits: Limits = Field(default_factory=Limits)
+
+    @field_validator("voice")
+    @classmethod
+    def _voice(cls, value: str) -> str:
+        if value and value not in VOICES:
+            raise ValueError("Nie ma takiego głosu.")
+        return value
+
+    @model_validator(mode="after")
+    def _keys(self) -> ConversationIn:
+        """Klucz pola nie zmienia się po zmianie nazwy: po nim proces dostanie wartość."""
+        used: set[str] = set()
+        for item in self.fields:
+            base = slug(item.key or item.name)
+            key, n = base, 2
+            while key in used:
+                key, n = f"{base}_{n}", n + 1
+            used.add(key)
+            item.key = key
+        return self
+
+
+class OpenAi(_Body):
+    credential_id: str = Field("", max_length=64)
+    model: str = Field("", max_length=80)
+    voice: str = Field("", max_length=40)
+
+
+class Piper(_Body):
+    source: Literal["install", "server"] = "install"
+    url: str = Field("", max_length=300)
+
+    @model_validator(mode="after")
+    def _address(self) -> Piper:
+        if self.url:
+            parts = urlsplit(self.url)
+            if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.query:
+                raise ValueError("Adres serwera Pipera to np. http://serwer:5000.")
+        return self
+
+
+class Director(_Body):
+    """Wykonawca i model reżysera rozmowy. Puste: model z AI poola systemowego."""
+
+    runtime: Literal["", "claude-cli", "copilot-cli", "cursor-cli", "openai-compatible"] = ""
+    model: str = Field("", max_length=120)
+
+
+class Settings(_Body):
+    mode: Mode = "local"
+    voice: str = DEFAULT_VOICE
+    hour_style: Literal["oficjalnie", "potocznie"] = "oficjalnie"
+    openai: OpenAi = Field(default_factory=OpenAi)
+    piper: Piper = Field(default_factory=Piper)
+    director: Director = Field(default_factory=Director)
+    limits: Limits = Field(default_factory=lambda: Limits(**DEFAULT_LIMITS))
+
+    @field_validator("voice")
+    @classmethod
+    def _voice(cls, value: str) -> str:
+        if value not in VOICES:
+            raise ValueError("Nie ma takiego głosu.")
+        return value
+
+    @model_validator(mode="after")
+    def _limits(self) -> Settings:
+        for key, value in DEFAULT_LIMITS.items():
+            if getattr(self.limits, key) is None:
+                setattr(self.limits, key, value)
+        return self
