@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- „Używane przez” przy gościach i poświadczeniach: nazwy są linkami do rozmowy albo ustawień.
+
 ## 0.2.0 (2026-12-31)
 
 - Własne uprawnienia: `talker.view` (menu, rozmowy, dziennik) i `talker.manage` (tworzenie i zmiany). Zastępują

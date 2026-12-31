@@ -383,7 +383,9 @@ def create_router(host: Any) -> APIRouter:
 
     async def credential_usage(_s: AsyncSession, credential_id: str) -> list[str]:
         used = (settings().openai.credential_id, settings().speech.credential_id)
-        return ["Talker: ustawienia"] if credential_id in used else []
+        # XBPM bez `usage_ref` sam nie pokaże tu linku
+        ref = getattr(host, "usage_ref", lambda label, _to: label)
+        return [ref("ustawienia dodatku „Talker”", "/settings?tab=addons")] if credential_id in used else []
 
     async def uninstall(s: AsyncSession, _actor: Any) -> None:
         for service in await host.triggers(s):
@@ -407,6 +409,7 @@ def create_router(host: Any) -> APIRouter:
             "name": row["page"]["title"] or row["name"],
             "path": f"/public/x/{host.addon_id}/{token}" if token else "",
             "external": bool(row.get("external")),
+            "to": f"/addons/{host.addon_id}/{ident}/guests",
         }
 
     async def field_owners(_s: AsyncSession, ident: str) -> str | None:
