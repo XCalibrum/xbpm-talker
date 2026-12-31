@@ -48,6 +48,8 @@ export const CSS = `
 .tk dt{font-size:.875rem;color:rgb(var(--muted,95 99 104))}
 .tk dd{margin:.2rem 0 0;border:1px solid rgb(var(--border,218 220 224));border-radius:.6rem;padding:.45rem .7rem;min-height:2.4rem;background:rgb(var(--bg,248 249 250))}
 .tk dd[data-empty=true]{color:rgb(var(--muted,95 99 104));font-style:italic}
+.tk h3{font-size:.85rem;font-weight:600;margin:.9rem 0 .4rem}
+@media (min-width:34rem){.tk dl[data-columns="1"]{grid-template-columns:1fr}.tk dl[data-columns="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}.tk dl[data-columns="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}.tk dl[data-columns="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .tk dd[data-empty=false]{border-color:rgb(var(--a) / .55);font-weight:600}
 .tk dd.tk-new{animation:tk-new 1.6s ease-out}
 .tk .tk-alert{border:1px solid rgb(var(--danger,197 34 31));color:rgb(var(--danger,197 34 31));background:rgb(var(--surface,255 255 255));border-radius:.7rem;padding:.6rem .8rem}

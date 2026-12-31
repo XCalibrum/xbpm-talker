@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Wygląd strony rozmowy: ikony, kolejność elementów. Wspólne dla strony gościa i edytora (podgląd). */
 
-/** Elementy strony w domyślnej kolejności. Rozmowy (zgoda i przycisk startu) nie da się ukryć. */
+/** Elementy strony w domyślnej kolejności. Rozmowy (zgoda i przyciski) nie da się ukryć. */
 export const BLOCKS = ["title", "intro", "talk", "captions", "fields"];
-export const HIDEABLE = ["intro", "captions", "fields"];
+export const HIDEABLE = ["title", "intro", "captions", "fields"];
+/** układ, który każdy ekran (przed, w trakcie, po) może mieć własny */
+export const LAYOUT = ["order", "hidden", "sections", "intro"];
 
 export const LOOK = {
   icon: "mic", image: "", button: "circle", start_label: "",
   notice: "", data_note: "", consent: "", hint: "",
-  order: BLOCKS, hidden: [],
+  order: BLOCKS, hidden: [], sections: [], screens: {},
+  end_button: "", farewell: "", again_button: "",
 };
 
 /** Ikony Lucide (ISC), ścieżki w polu 24 x 24. */
@@ -30,3 +33,6 @@ export const ICONS = {
 /** Pełna kolejność: elementy, których brakuje w zapisanej, dochodzą na końcu. */
 export const orderOf = (look) => [...new Set([...(look.order ?? []).filter((k) => BLOCKS.includes(k)), ...BLOCKS])];
 export const visibleBlocks = (look) => orderOf(look).filter((k) => !(HIDEABLE.includes(k) && (look.hidden ?? []).includes(k)));
+
+/** Wygląd ekranu `start`, `talk` albo `end`: bez własnego układu jak przed rozmową. */
+export const screenLook = (look, name) => ({ ...look, ...(name === "start" ? {} : look.screens?.[name]) });

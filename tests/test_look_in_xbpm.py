@@ -48,6 +48,27 @@ async def test_look_is_checked_and_reaches_the_guest(client: Any, settings: Any,
         assert bad.status_code == 422, wrong
 
 
+async def test_sections_of_the_findings(client: Any, settings: Any, tmp_path: Path) -> None:
+    _, ident, token = await setup(client, settings, tmp_path)
+    fields = [{"name": "Imię"}, {"name": "Termin", "type": "date"}]
+    sections = [{"title": "Kto", "columns": 1, "fields": ["#0", "brak", "#0"]}, {"title": "Kiedy", "fields": ["#1"]}]
+    body = {**CONVERSATION, "fields": fields, "page": {**CONVERSATION["page"], "sections": sections}}
+    saved = await client.put(f"{URL}/{ident}", json=body)
+    assert saved.status_code == 200, saved.text
+    assert [s["fields"] for s in saved.json()["page"]["sections"]] == [["imie"], ["termin"]]
+    assert set(saved.json()["section_keys"]) == {"Kto", "Kiedy"}
+    look = (await client.get(f"/api/public-x/talker/{token}")).json()["look"]
+    assert [(s["title"], s["columns"]) for s in look["sections"]] == [("Kto", 1), ("Kiedy", 2)]
+
+    end = {"hidden": ["title", "captions"], "intro": "Dziękujemy.", "sections": [{"title": "Wynik", "fields": ["#1"]}]}
+    body["page"] = {**body["page"], "screens": {"end": end}, "farewell": "Do widzenia."}
+    saved = await client.put(f"{URL}/{ident}", json=body)
+    assert saved.status_code == 200, saved.text
+    assert set(saved.json()["section_keys"]) == {"Kto", "Kiedy", "Wynik"}
+    look = (await client.get(f"/api/public-x/talker/{token}")).json()["look"]
+    assert look["screens"]["end"]["sections"][0]["fields"] == ["termin"] and look["farewell"] == "Do widzenia."
+
+
 async def test_old_record_and_access_from_the_trigger(client: Any, settings: Any, tmp_path: Path) -> None:
     _, ident, token = await setup(client, settings, tmp_path)
     store = client._transport.app.state.addons.load("talker").router.store

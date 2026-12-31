@@ -53,7 +53,7 @@ _PROPERTIES: dict[str, Any] = {
             "button": {"type": "string", "enum": ["circle", "pill"], "description": "pill = przycisk z napisem"},
             "start_label": {"type": "string", "description": "napis przycisku startu"},
             "order": {"type": "array", "items": {"type": "string", "enum": list(BLOCKS)}},
-            "hidden": {"type": "array", "items": {"type": "string", "enum": ["intro", "captions", "fields"]}},
+            "hidden": {"type": "array", "items": {"type": "string", "enum": ["title", "intro", "captions", "fields"]}},
         },
         "additionalProperties": False,
     },

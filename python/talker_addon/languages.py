@@ -18,6 +18,12 @@ def option_key(option: str) -> str:
     return hashlib.sha256(option.encode()).hexdigest()[:12]
 
 
+def sections_of(page: dict[str, Any]) -> list[dict[str, Any]]:
+    """Sekcje „Ustaleń” ze wszystkich ekranów."""
+    layouts = [page, *(page.get("screens") or {}).values()]
+    return [section for layout in layouts for section in layout.get("sections") or []]
+
+
 def texts(conversation: dict[str, Any]) -> dict[str, tuple[str, int]]:
     """``pole -> (tekst autora, najdłuższe tłumaczenie)``. Puste teksty też: ich tłumaczeń nie usuwamy."""
     page = conversation["page"]
@@ -35,6 +41,12 @@ def texts(conversation: dict[str, Any]) -> dict[str, tuple[str, int]]:
         "forbidden": (conversation["forbidden"], 4000),
         "style": (conversation["style"], 2000),
     }
+    for name, layout in (page.get("screens") or {}).items():
+        found[f"intro:{name}"] = (layout.get("intro", ""), 4000)
+    for key, limit in (("end_button", 60), ("farewell", 300), ("again_button", 60)):
+        found[key] = (page.get(key, ""), limit)
+    for section in sections_of(page):
+        found[f"section:{option_key(section['title'])}"] = (section["title"], 80)
     for field in conversation["fields"]:
         prefix = f"f:{field['key']}:"
         found[f"{prefix}name"] = (field["name"], 80)
@@ -75,8 +87,12 @@ def localized(conversation: dict[str, Any], translated: dict[str, str]) -> dict[
     else:
         page["title"] = ready.get("name", "")
     page["intro"] = ready.get("intro", page["intro"])
-    for key in ("start_label", "notice", "data_note", "consent", "hint"):
+    for key in ("start_label", "notice", "data_note", "consent", "hint", "end_button", "farewell", "again_button"):
         page[key] = ready.get(key, page.get(key, ""))
+    for name, layout in (page.get("screens") or {}).items():
+        layout["intro"] = ready.get(f"intro:{name}", layout.get("intro", ""))
+    for section in sections_of(page):
+        section["title"] = ready.get(f"section:{option_key(section['title'])}", section["title"])
     for key in ("greeting", "goal", "forbidden", "style"):
         result[key] = ready.get(key, result[key])
     for field in result["fields"]:

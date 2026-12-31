@@ -65,6 +65,28 @@ def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", plain).strip("_")[:50] or "pole"
 
 
+class Section(_Body):
+    """Sekcja „Ustaleń” na stronie rozmowy."""
+
+    title: str = Field("", max_length=80)
+    columns: int = Field(2, ge=1, le=4)
+    #: klucze pól w kolejności wyświetlania, ``#2`` to pole bez klucza o tym numerze na liście
+    fields: list[str] = Field(default_factory=list, max_length=30)
+
+
+Hideable = Literal["title", "intro", "captions", "fields"]
+
+
+class ScreenLayout(_Body):
+    """Własny układ ekranu „w trakcie” albo „po rozmowie”. Bez niego ekran wygląda jak przed rozmową."""
+
+    order: list[Block] = Field(default_factory=lambda: list(BLOCKS), max_length=10)
+    hidden: list[Hideable] = Field(default_factory=list, max_length=4)
+    sections: list[Section] = Field(default_factory=list, max_length=20)
+    #: puste: opis sprzed rozmowy
+    intro: str = Field("", max_length=4000)
+
+
 class Page(_Body):
     """Wygląd strony rozmowy. Kolory daje motyw XBPM."""
 
@@ -74,14 +96,21 @@ class Page(_Body):
     image: str = Field("", max_length=200_000, pattern=IMAGE)
     button: Literal["circle", "pill"] = "circle"
     start_label: str = Field("", max_length=60)
+    #: układ „Ustaleń”, puste: wszystkie pola po kolei. Pola spoza sekcji idą na koniec.
+    sections: list[Section] = Field(default_factory=list, max_length=20)
     #: teksty przy przycisku startu; puste: domyślne w języku gościa (informacji o AI nie da się usunąć)
     notice: str = Field("", max_length=300)
     data_note: str = Field("", max_length=800)
     consent: str = Field("", max_length=200)
     hint: str = Field("", max_length=300)
     order: list[Block] = Field(default_factory=lambda: list(BLOCKS), max_length=10)
-    #: zgody i przycisku startu (``talk``) ani tytułu nie da się ukryć
-    hidden: list[Literal["intro", "captions", "fields"]] = Field(default_factory=list, max_length=3)
+    #: zgody i przycisków rozmowy (``talk``) nie da się ukryć
+    hidden: list[Hideable] = Field(default_factory=list, max_length=4)
+    screens: dict[Literal["talk", "end"], ScreenLayout] = Field(default_factory=dict)
+    #: napisy w trakcie i po rozmowie, puste: domyślne w języku gościa
+    end_button: str = Field("", max_length=60)
+    farewell: str = Field("", max_length=300)
+    again_button: str = Field("", max_length=60)
 
     @field_validator("order")
     @classmethod
@@ -174,6 +203,10 @@ class ConversationIn(_Body):
                 key, n = f"{base}_{n}", n + 1
             used.add(key)
             item.key = key
+        keys = {f"#{i}": item.key for i, item in enumerate(self.fields)} | {item.key: item.key for item in self.fields}
+        screens = self.page.screens.values()
+        for section in [*self.page.sections, *(s for screen in screens for s in screen.sections)]:
+            section.fields = list(dict.fromkeys(k for ref in section.fields if (k := keys.get(ref))))
         return self
 
 

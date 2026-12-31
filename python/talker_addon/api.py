@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from talker_addon import agent, journal
-from talker_addon.languages import option_key, texts
+from talker_addon.languages import option_key, sections_of, texts
 from talker_addon.model import Access, ConversationIn, Settings
 from talker_addon.speech import PIPER_VOICES, SUPERTONIC_VOICES, VOICES, Speech
 from talker_addon.spoken import spoken
@@ -99,7 +99,9 @@ def create_router(host: Any) -> APIRouter:
             else {}
         )
         options = {f["key"]: {o: option_key(o) for o in f["options"]} for f in row["fields"] if f["options"]}
-        return {**row, **link, "can_edit": can_edit, "option_keys": options}
+        titles = (s["title"] for s in sections_of(row.get("page") or {}))
+        sections = {title: option_key(title) for title in titles if title}
+        return {**row, **link, "can_edit": can_edit, "option_keys": options, "section_keys": sections}
 
     async def checked_processes(
         s: AsyncSession, actor: Any, owner_id: str, body: ConversationIn, before: dict[str, Any] | None

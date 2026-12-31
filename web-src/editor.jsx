@@ -22,9 +22,16 @@ const EMPTY = {
 const withDefaults = (p) => ({ id: p.id, name: p.name, use: p.use ?? "", say: p.say ?? [], guest_params: p.guest_params ?? {}, timeout: p.timeout ?? 45, fallback: p.fallback ?? "" });
 const lines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
+/** Układ „Ustaleń” w edytorze wskazuje wiersze pól, a w zapisie klucze (nowe pole nie ma jeszcze klucza). */
+const placed = (page, names) => {
+  const layout = (at) => ({ ...at, sections: (at.sections ?? []).map((s) => ({ ...s, fields: s.fields.flatMap((ref) => names.get(ref) ?? []) })) });
+  return { ...layout(page), screens: Object.fromEntries(Object.entries(page.screens ?? {}).map(([name, at]) => [name, layout(at)])) };
+};
+
 function body(value) {
   return {
     ...value,
+    page: placed(value.page, new Map(value.fields.map((f, i) => [`r${f.row}`, f.key || `#${i}`]))),
     speed: Number(value.speed) || 1,
     fields: value.fields.map(({ row: _row, ...f }) => f),
     processes: value.processes.map(({ name: _name, ...p }) => ({ ...p, timeout: Number(p.timeout) || 45 })),
@@ -46,16 +53,19 @@ export function ConversationEditor() {
     setError(null);
     if (!conversationId) return setValue({ ...EMPTY });
     api(`/x/talker/conversations/${conversationId}`).then(
-      (c) =>
+      (c) => {
+        const fields = c.fields.map(withRow);
         setValue({
           ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, c[k]])),
-          page: { ...EMPTY.page, ...c.page },
-          fields: c.fields.map(withRow),
+          page: placed({ ...EMPTY.page, ...c.page }, new Map(fields.map((f) => [f.key, `r${f.row}`]))),
+          fields,
           processes: c.processes.map(withDefaults),
           can_edit: c.can_edit,
           option_keys: c.option_keys ?? {},
+          section_keys: c.section_keys ?? {},
           problems: c.problems ?? [],
-        }),
+        });
+      },
       (e) => setError(humanMessage(e)),
     );
   }, [conversationId]);
@@ -74,7 +84,7 @@ export function ConversationEditor() {
     setBusy(true);
     setError(null);
     try {
-      const { can_edit: _can, option_keys: _keys, problems: _problems, ...rest } = value;
+      const { can_edit: _can, option_keys: _keys, section_keys: _sections, problems: _problems, ...rest } = value;
       await api(conversationId ? `/x/talker/conversations/${conversationId}` : "/x/talker/conversations", { method: conversationId ? "PUT" : "POST", body: body(rest) });
       navigate(HOME, { replace: true });
     } catch (e) {

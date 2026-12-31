@@ -7,6 +7,9 @@
   ukrywanie i przywracanie opisu, napisów i ustaleń, ustawienia elementu po kliknięciu (ikona albo obrazek agenta,
   przycisk startu w kształcie koła albo z napisem). Kolory daje motyw XBPM. Informacja o AI i zgoda są zawsze widoczne.
 - Teksty przy przycisku startu (informacja o AI, dane, zgoda, dopisek) można napisać po swojemu, z tłumaczeniami.
+- „Ustalenia” na stronie rozmowy można ułożyć w sekcje i kolumny, kreatorem z formularzy (moduł `addons` 0.8.0).
+- Ekrany przed rozmową, w trakcie i po rozmowie mają osobne układy: kolejność, ukryte elementy (także tytuł), opis
+  i sekcje „Ustaleń”, a do tego własne napisy przycisków i pożegnanie.
 - Link do rozmowy i dostęp są w usłudze wyzwalającej „Rozmowa”, nie w edytorze rozmowy.
 - Czas czekania i komunikat na wypadek niepowodzenia są osobne dla każdego procesu, proces odpina się z jego sekcji.
 - Opcje, zakazy i pola wyniku to listy z dodawaniem w oknie, a pola do zebrania to zwarte wiersze.

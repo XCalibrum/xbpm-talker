@@ -4,7 +4,7 @@
  * `textContent`. Rozmowa na zmianę: słuchanie w przeglądarce, rozpoznawanie, reżyser i głos na serwerze.
  */
 import { createListener, createResampler, encodeWav } from "./audio";
-import { ICONS, LOOK, visibleBlocks } from "./look";
+import { ICONS, LOOK, screenLook, visibleBlocks } from "./look";
 import { CSS } from "./style";
 import { TEXTS } from "./texts";
 
@@ -87,13 +87,15 @@ export function mount(element, { api, token, locale, embedded = false, session =
   const screen = (...children) => content.replaceChildren(...children.filter(Boolean));
   const look = () => ({ ...LOOK, ...info?.look });
   const heading = () => el("h1", {}, info.title);
-  /** Elementy strony w kolejności autora, bez ukrytych i pustych. */
-  const arranged = (parts) => {
-    const all = { title: heading(), intro: info.intro ? el("p", { class: "tk-intro" }, info.intro) : null, ...parts };
-    if (!preview) return visibleBlocks(look()).map((key) => all[key]);
+  /** Elementy ekranu w kolejności autora, bez ukrytych i pustych. */
+  const arranged = (name, parts) => {
+    const at = screenLook(look(), name);
+    const text = (name !== "start" && at.screens?.[name]?.intro) || info.intro;
+    const all = { title: heading(), intro: text ? el("p", { class: "tk-intro" }, text) : null, ...parts };
+    if (!preview) return visibleBlocks(at).map((key) => all[key]);
     // w podglądzie pusty element ma opis zamiast treści
     const shown = (key) => all[key] ?? (key in parts || key === "intro" ? preview.empty?.[key] && el("p", { class: "tk-card tk-muted" }, preview.empty[key]) : null);
-    return visibleBlocks(look()).map((key) => shown(key) && preview.block(key, shown(key)));
+    return visibleBlocks(at).map((key) => shown(key) && preview.block(key, shown(key)));
   };
   const alert = (text) => el("p", { class: "tk-alert", role: "alert" }, text);
   const show = (value, { type, labels }) => {
@@ -109,12 +111,27 @@ export function mount(element, { api, token, locale, embedded = false, session =
   function form(values) {
     if (!info.fields.length) return null;
     const cells = new Map();
-    const list = el("dl");
-    for (const field of info.fields) {
+    const row = (field) => {
       const cell = el("dd", { "data-empty": "true", "data-key": field.key }, t("empty"));
       cells.set(field.key, { cell, field });
-      list.append(el("div", {}, el("dt", {}, field.required ? `${field.name} (${t("required")})` : field.name), cell));
-    }
+      return el("div", {}, el("dt", {}, field.required ? `${field.name} (${t("required")})` : field.name), cell);
+    };
+    const body = el("div");
+    // sekcje ekranu, a pola spoza nich na końcu; te same komórki przechodzą między ekranami
+    const rows = new Map(info.fields.map((f) => [f.key, row(f)]));
+    const arrange = (name) => {
+      const groups = (screenLook(look(), name).sections ?? []).map((s) => ({ ...s, keys: s.fields.filter((key) => rows.has(key)) })).filter((s) => s.keys.length);
+      const placed = new Set(groups.flatMap((s) => s.keys));
+      const rest = info.fields.map((f) => f.key).filter((key) => !placed.has(key));
+      if (rest.length) groups.push({ title: "", columns: 0, keys: rest });
+      body.replaceChildren(
+        ...groups.flatMap((s) => {
+          const list = el("dl", s.columns ? { "data-columns": s.columns } : {});
+          list.append(...s.keys.map((key) => rows.get(key)));
+          return [s.title && el("h3", {}, s.title), list].filter(Boolean);
+        }),
+      );
+    };
     const update = (next) => {
       for (const [key, { cell, field }] of cells) {
         const text = show(next[key], field);
@@ -127,11 +144,17 @@ export function mount(element, { api, token, locale, embedded = false, session =
       }
     };
     update(values);
-    const node = el("section", { class: "tk-card", "aria-label": t("form"), "aria-live": "polite" }, el("h2", {}, t("form")), list);
-    return { node, update };
+    const node = el("section", { class: "tk-card", "aria-label": t("form"), "aria-live": "polite" }, el("h2", {}, t("form")), body);
+    return { node, update, arrange };
   }
 
   // ------------------------------------------------------------ ekrany
+
+  const startFields = () => {
+    const made = form({});
+    made?.arrange("start");
+    return made?.node;
+  };
 
   function intro(problem = "") {
     const pill = look().button === "pill";
@@ -143,7 +166,7 @@ export function mount(element, { api, token, locale, embedded = false, session =
     const consent = el("input", { type: "checkbox", onchange: (e) => (start.disabled = !e.target.checked) });
     screen(
       problem && alert(problem),
-      ...arranged({ fields: form({})?.node, talk: el(
+      ...arranged("start", { fields: startFields(), talk: el(
         "section",
         { class: "tk-card tk-center" },
         el("p", {}, el("strong", {}, words(look().notice, "notice"))),
@@ -241,19 +264,23 @@ export function mount(element, { api, token, locale, embedded = false, session =
     const controls = el("div", { class: "tk-center" });
     const log = el("ul", { class: "tk-log", "aria-live": "polite" });
     const fields = form({});
-    const stop = el("button", { type: "button", onclick: () => finish("guest") }, t("end"));
+    const stop = el("button", { type: "button", onclick: () => finish("guest") }, look().end_button || t("end"));
     controls.append(stop);
-    screen(
-      ...arranged({
-        talk: el("section", { class: "tk-card tk-center" }, orb, state, note, controls),
-        captions: el("section", { class: "tk-card", "aria-label": t("captions") }, el("h2", {}, t("captions")), log),
-        fields: fields?.node,
-      }),
-    );
+    const parts = {
+      talk: el("section", { class: "tk-card tk-center" }, orb, state, note, controls),
+      captions: el("section", { class: "tk-card", "aria-label": t("captions") }, el("h2", {}, t("captions")), log),
+      fields: fields?.node,
+    };
+    const layout = (name) => {
+      fields?.arrange(name);
+      screen(...arranged(name, parts));
+    };
+    layout(preview?.screen === "end" ? "end" : "talk");
     if (!preview) stop.focus();
     return {
       controls,
       stop,
+      layout,
       note: (text) => (note.textContent = text),
       state(name) {
         orb.dataset.state = name;
@@ -532,9 +559,10 @@ export function mount(element, { api, token, locale, embedded = false, session =
     current.over = reason;
     release(current);
     if (gone) return;
-    const restart = el("button", { type: "button", onclick: () => intro() }, t("again"));
+    const restart = el("button", { type: "button", onclick: () => intro() }, look().again_button || t("again"));
+    current.view.layout("end");
     current.view.state("ended");
-    current.view.note(problem || t(`end_${reason}`));
+    current.view.note(problem || (reason === "done" && look().farewell) || t(`end_${reason}`));
     current.view.controls.replaceChildren(restart);
     restart.focus();
   }
@@ -583,8 +611,8 @@ export function mount(element, { api, token, locale, embedded = false, session =
       const shown = view();
       const ended = preview.screen === "end";
       shown.state(ended ? "ended" : "speaking");
-      shown.note(ended ? t("end_done") : "");
-      if (ended) shown.controls.replaceChildren(el("button", { type: "button" }, t("again")));
+      shown.note(ended ? look().farewell || t("end_done") : "");
+      if (ended) shown.controls.replaceChildren(el("button", { type: "button" }, look().again_button || t("again")));
       for (const [who, text] of preview.captions) shown.caption(who, text);
       shown.values(preview.values);
     }

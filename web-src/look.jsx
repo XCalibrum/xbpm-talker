@@ -3,21 +3,27 @@
  * Sekcja „Wygląd strony rozmowy”: podgląd prawdziwej strony gościa. Elementy się przeciąga, kliknięcie otwiera ich
  * ustawienia w oknie, a ukryte czekają nad podglądem na przeciągnięcie z powrotem. Kolory daje motyw XBPM.
  */
-import { ui } from "@xbpm/sdk";
+import { panels, ui } from "@xbpm/sdk";
 import { ImagePlus, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Captioned } from "./common";
 import { mount } from "./public/index";
-import { HIDEABLE, ICONS, LOOK, orderOf } from "./public/look";
+import { HIDEABLE, ICONS, LAYOUT, LOOK, orderOf, screenLook } from "./public/look";
 import { TEXTS } from "./public/texts";
 import { useTexts } from "./texts";
 
 const SCREENS = ["start", "talk", "end"];
 /** elementy, które mają co ustawiać */
-const EDITABLE = ["title", "intro", "talk"];
+const EDITABLE = ["title", "intro", "talk", "fields"];
+/** typy pól rozmowy jako typy z kreatora formularzy (tylko ikona i opis) */
+const KINDS = { number: "number", amount: "amount", date: "date", boolean: "boolean", choice: "choice" };
 const IMAGE_SIDE = 320;
 /** teksty przy przycisku startu: pole w wyglądzie, klucz tekstu domyślnego, limit */
-const WORDS = [["notice", "notice", 300], ["data_note", "data", 800], ["consent", "consent", 200], ["hint", "minutes", 300]];
+const WORDS = {
+  start: [["notice", "notice", 300], ["data_note", "data", 800], ["consent", "consent", 200], ["hint", "minutes", 300]],
+  talk: [["end_button", "end", 60]],
+  end: [["farewell", "end_done", 300], ["again_button", "again", 60]],
+};
 const GRIP = "M9 5h.01 M9 12h.01 M9 19h.01 M15 5h.01 M15 12h.01 M15 19h.01";
 const CROSS = "M18 6 6 18 M6 6l12 12";
 
@@ -210,26 +216,58 @@ function Icons({ page, onChange }) {
   );
 }
 
-function ElementModal({ element, value, page, set, translate, from, onClose }) {
+/** Układ „Ustaleń”: sekcje i kolumny z kreatora formularzy, a pod nim tłumaczenia tytułów sekcji. */
+function Sections({ value, sections, set, translate, from }) {
+  const t = useTexts();
+  const fields = value.fields.filter((f) => f.name.trim()).map((f) => ({ key: `r${f.row}`, label: f.name, type: KINDS[f.type] ?? "text", required: f.required }));
+  if (!fields.length) return <p className="text-sm text-muted">{t("look_fields_empty")}</p>;
+  const titles = [...new Set(sections.map((s) => s.title.trim()).filter(Boolean))];
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">{t("sections_rest")}</p>
+      <panels.FieldLayout fields={fields} sections={sections} onChange={(next) => set({ sections: next })} />
+      {titles.map((title) => {
+        const key = value.section_keys?.[title];
+        const found = key && translate(`section:${key}`);
+        return (
+          found && (
+            <p key={title} className="flex items-center gap-1 text-sm">
+              <span className="min-w-0 break-words">{title}</span>
+              <ui.FieldTranslations fieldRef={found} label={title} value={title} original={from} />
+            </p>
+          )
+        );
+      })}
+    </div>
+  );
+}
+
+function ElementModal({ element, screen, value, page, at, set, translate, from, onClose }) {
   const t = useTexts();
   const { Button, InputField, Modal, Segmented, TextArea } = ui;
   return (
     <Modal open onOpenChange={(open) => !open && onClose()} title={t(`block_${element}`)}>
       <div className="space-y-4">
         {element === "title" && <InputField translateRef={translate("title")} translateFrom={from} label={t("page_title")} placeholder={value.name} maxLength={120} value={page.title} onChange={(title) => set({ title })} />}
-        {element === "intro" && <TextArea translateRef={translate("intro")} translateFrom={from} label={t("page_intro")} rows={3} value={page.intro} onChange={(intro) => set({ intro })} />}
+        {element === "intro" && screen === "start" && <TextArea translateRef={translate("intro")} translateFrom={from} label={t("page_intro")} rows={3} value={page.intro} onChange={(intro) => set({ intro })} />}
+        {element === "intro" && screen !== "start" && <TextArea translateRef={translate(`intro:${screen}`)} translateFrom={from} label={t(`intro_${screen}`)} info={t("intro_inherited")} rows={3} value={page.screens?.[screen]?.intro ?? ""} onChange={(intro) => set({ intro })} />}
         {element === "talk" && (
           <>
             <Icons page={page} onChange={set} />
+            {screen === "start" && (
+              <>
             <Captioned text={t("look_button")}>
               <Segmented label={t("look_button")} value={page.button} onChange={(button) => set({ button })} options={["circle", "pill"].map((v) => ({ value: v, label: t(`button_${v}`) }))} />
             </Captioned>
             <InputField translateRef={translate("start_label")} translateFrom={from} label={t("look_start_label")} maxLength={60} value={page.start_label} onChange={(start_label) => set({ start_label })} />
-            {WORDS.map(([key, standard, max]) => (
+              </>
+            )}
+            {WORDS[screen].map(([key, standard, max]) => (
               <InputField key={key} translateRef={translate(key)} translateFrom={from} label={t(`words_${key}`)} info={t(`words_${key}_info`)} placeholder={(TEXTS[value.language] ?? TEXTS.pl)[standard]} maxLength={max} value={page[key]} onChange={(text) => set({ [key]: text })} />
             ))}
           </>
         )}
+        {element === "fields" && <Sections value={value} sections={at.sections ?? []} set={set} translate={translate} from={from} />}
         <Button variant="primary" onClick={onClose}>
           {t("done")}
         </Button>
@@ -245,16 +283,25 @@ export function LookEditor({ value, onChange, translate, from, limits }) {
   const [screen, setScreen] = useState("start");
   const [open, setOpen] = useState("");
   const dragged = useRef("");
-  const order = orderOf(page);
-  const hidden = page.hidden ?? [];
-  const set = (patch) => onChange({ page: { ...page, ...patch } });
+  // układ oglądanego ekranu; „w trakcie” i „po” biorą go sprzed rozmowy, dopóki się ich nie zmieni
+  const at = screenLook(page, screen);
+  const own = screen !== "start" && Boolean(page.screens?.[screen]);
+  const order = orderOf(at);
+  const hidden = at.hidden ?? [];
+  // napisów nie ma przed rozmową
+  const offered = hidden.filter((key) => screen !== "start" || key !== "captions");
+  const write = (next) => onChange({ page: { ...page, ...next } });
+  const set = (patch) => {
+    const layout = Object.fromEntries(Object.entries(patch).filter(([key]) => screen !== "start" && LAYOUT.includes(key)));
+    const rest = Object.fromEntries(Object.entries(patch).filter(([key]) => !(key in layout)));
+    if (!Object.keys(layout).length) return write(rest);
+    const current = page.screens?.[screen] ?? { order, hidden, sections: page.sections ?? [], intro: "" };
+    write({ ...rest, screens: { ...page.screens, [screen]: { ...current, ...layout } } });
+  };
+  const inherit = () => write({ screens: Object.fromEntries(Object.entries(page.screens).filter(([name]) => name !== screen)) });
   const hide = (key) => set({ hidden: [...hidden.filter((k) => k !== key), key] });
   /** Kładzie element na stronie, obok `target` albo na końcu. Ukryty wraca. */
-  const place = (key, target, after) => {
-    // napisów nie ma przed rozmową, więc od razu pokazujemy ekran, na którym je widać
-    if (key === "captions" && screen === "start") setScreen("talk");
-    set({ hidden: hidden.filter((k) => k !== key), ...(target ? { order: moved(order, key, target, after) } : {}) });
-  };
+  const place = (key, target, after) => set({ hidden: hidden.filter((k) => k !== key), ...(target ? { order: moved(order, key, target, after) } : {}) });
   const step = (key, by) => {
     const seen = order.filter((k) => !hidden.includes(k) && (k !== "captions" || screen !== "start"));
     const target = seen[seen.indexOf(key) + by];
@@ -264,7 +311,12 @@ export function LookEditor({ value, onChange, translate, from, limits }) {
   return (
     <div className="space-y-3">
       <Segmented label={t("look_screen")} value={screen} onChange={setScreen} options={SCREENS.map((v) => ({ value: v, label: t(`screen_${v}`) }))} />
-      {hidden.length > 0 && (
+      {own && (
+        <button type="button" onClick={inherit} className="link block text-sm">
+          {t("screen_inherit")}
+        </button>
+      )}
+      {offered.length > 0 && (
         <div
           role="group"
           aria-label={t("look_hidden")}
@@ -277,7 +329,7 @@ export function LookEditor({ value, onChange, translate, from, limits }) {
           }}
         >
           <span className="text-sm text-muted">{t("look_hidden")}</span>
-          {hidden.map((key) => (
+          {offered.map((key) => (
             <button
               key={key}
               type="button"
@@ -308,7 +360,7 @@ export function LookEditor({ value, onChange, translate, from, limits }) {
         days={value.limits.keep_days ?? limits.keep_days}
         minutes={value.limits.max_minutes ?? limits.max_minutes}
       />
-      {open && <ElementModal element={open} value={value} page={page} set={set} translate={translate} from={from} onClose={() => setOpen("")} />}
+      {open && <ElementModal element={open} screen={screen} value={value} page={page} at={at} set={set} translate={translate} from={from} onClose={() => setOpen("")} />}
     </div>
   );
 }
