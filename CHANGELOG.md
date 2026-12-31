@@ -10,6 +10,7 @@
 - Nowy wygląd strony rozmowy: większy przycisk, animacja mówienia i słuchania, czytelność własnego koloru pilnowana
   automatycznie.
 - Data powiedziana bez roku to najbliższa taka data. „5 stycznia” pod koniec roku nie trafia już do przeszłości.
+- Agent mówi o sobie w formie zgodnej z głosem: męski „zapisałem”, żeński „zapisałam”.
 
 ## 0.2.0 (2026-12-31)
 

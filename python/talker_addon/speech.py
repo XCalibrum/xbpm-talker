@@ -45,6 +45,8 @@ SUPERTONIC_VOICES = 10
 PIPER_VOICES = ("pl_PL-gosia-medium", "pl_PL-darkman-medium", "pl_PL-mc_speech-medium")
 DEFAULT_VOICE = "supertonic:7"
 VOICES = tuple(f"supertonic:{i}" for i in range(SUPERTONIC_VOICES)) + tuple(f"piper:{v}" for v in PIPER_VOICES)
+#: głosy żeńskie, pozostałe są męskie: od tego zależą formy, w których agent mówi o sobie
+FEMALE_VOICES = frozenset({*(f"supertonic:{i}" for i in range(5)), "piper:pl_PL-gosia-medium"})
 
 SUPERTONIC_MODEL = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
 SUPERTONIC_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/{SUPERTONIC_MODEL}.tar.bz2"

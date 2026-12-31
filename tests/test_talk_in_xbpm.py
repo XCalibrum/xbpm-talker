@@ -223,6 +223,23 @@ async def test_whole_conversation(client: Any, settings: Any, tmp_path: Path) ->
     assert (await client.post(f"{base}/reply", json={"session": session})).status_code == 410
 
 
+@pytest.mark.parametrize(
+    ("voice", "form", "gender"),
+    [("supertonic:7", "zapisałem", "male"), ("supertonic:0", "zapisałam", "female")],
+)
+async def test_forms_follow_the_voice(
+    client: Any, settings: Any, tmp_path: Path, voice: str, form: str, gender: str
+) -> None:
+    fake, _, token = await setup(client, settings, tmp_path, voice=voice)
+    base = f"/api/public-x/talker/{token}"
+    session = (await start(client, base))["session"]
+    fake.heard = ["Jan Przykładowy, piątego stycznia."]
+    fake.answers = [{"say": "Dobrze.", "fields": {"imie": "Jan Przykładowy", "termin": "2027-01-05"}, "end": "confirm"}]
+    said = (await turn(client, base, session))["reply"]["sentences"]
+    assert said[0] == f"Sprawdźmy, czy dobrze {form}."
+    assert f"with a {gender} voice" in fake.prompts[-1][0]
+
+
 async def test_interrupted_and_broken_turns(client: Any, settings: Any, tmp_path: Path) -> None:
     fake, _, token = await setup(client, settings, tmp_path)
     base = f"/api/public-x/talker/{token}"

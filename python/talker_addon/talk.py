@@ -28,7 +28,7 @@ from talker_addon import director, guard, languages
 from talker_addon import lookup as lookups
 from talker_addon.model import Page, Settings
 from talker_addon.sentences import sentences
-from talker_addon.speech import DEFAULT_VOICE, MAX_HEAR_BYTES, Speech
+from talker_addon.speech import DEFAULT_VOICE, FEMALE_VOICES, MAX_HEAR_BYTES, Speech
 from talker_addon.store import Store
 
 log = logging.getLogger("abpm.talker")
@@ -472,6 +472,7 @@ class Talk:
         language = state.get("language") or conversation["language"]
         conversation = await self.localized(conversation, language)
         transcript = state["transcript"]
+        female = self.voice(conversation, language) in FEMALE_VOICES
         pending = state.get("pending")
         out_of_time = time.time() - state["started"] >= self.limits(conversation)["max_minutes"] * 60
         answer: dict[str, Any] | None = None
@@ -516,7 +517,7 @@ class Talk:
                             [source for source, _, _ in sources],
                             state.get("lookups"),
                         ),
-                        system=director.system_prompt(language, state.get("warned", 0) > 0),
+                        system=director.system_prompt(language, state.get("warned", 0) > 0, female),
                         runtime=chosen.runtime,
                         model=chosen.model,
                         owner_id=conversation["owner_id"],
@@ -569,7 +570,7 @@ class Talk:
                     data["reason"] = "done"
                 else:
                     data["confirm"], data["confirm_seq"] = dict(values), data["seq"]
-                    text = director.summary(conversation, language, values)
+                    text = director.summary(conversation, language, values, female)
             elif answer["lookup"] and not pending and not started:
                 text, spoken = self.fallback(conversation, language)
             return self.say(data, text, spoken)

@@ -103,3 +103,11 @@ def test_prompt_has_only_the_conversation() -> None:
 
 def test_a_date_without_a_year_is_the_nearest_one() -> None:
     assert "without a year means the nearest such date" in director.system_prompt("pl")
+
+
+def test_the_agent_speaks_as_its_voice() -> None:
+    conversation = {"fields": [{"key": "dzien", "name": "Dzień", "type": "text"}]}
+    assert director.summary(conversation, "pl", {"dzien": "x"}).startswith("Sprawdźmy, czy dobrze zapisałem.")
+    assert director.summary(conversation, "pl", {"dzien": "x"}, True).startswith("Sprawdźmy, czy dobrze zapisałam.")
+    assert "with a male voice" in director.system_prompt("pl")
+    assert "with a female voice" in director.system_prompt("pl", female=True)
