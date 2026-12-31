@@ -9,12 +9,15 @@ import { useEffect, useRef, useState } from "react";
 import { Captioned } from "./common";
 import { mount } from "./public/index";
 import { HIDEABLE, ICONS, LOOK, orderOf } from "./public/look";
+import { TEXTS } from "./public/texts";
 import { useTexts } from "./texts";
 
 const SCREENS = ["start", "talk", "end"];
 /** elementy, które mają co ustawiać */
 const EDITABLE = ["title", "intro", "talk"];
 const IMAGE_SIDE = 320;
+/** teksty przy przycisku startu: pole w wyglądzie, klucz tekstu domyślnego, limit */
+const WORDS = [["notice", "notice", 300], ["data_note", "data", 800], ["consent", "consent", 200], ["hint", "minutes", 300]];
 const GRIP = "M9 5h.01 M9 12h.01 M9 19h.01 M15 5h.01 M15 12h.01 M15 19h.01";
 const CROSS = "M18 6 6 18 M6 6l12 12";
 
@@ -222,6 +225,9 @@ function ElementModal({ element, value, page, set, translate, from, onClose }) {
               <Segmented label={t("look_button")} value={page.button} onChange={(button) => set({ button })} options={["circle", "pill"].map((v) => ({ value: v, label: t(`button_${v}`) }))} />
             </Captioned>
             <InputField translateRef={translate("start_label")} translateFrom={from} label={t("look_start_label")} maxLength={60} value={page.start_label} onChange={(start_label) => set({ start_label })} />
+            {WORDS.map(([key, standard, max]) => (
+              <InputField key={key} translateRef={translate(key)} translateFrom={from} label={t(`words_${key}`)} info={t(`words_${key}_info`)} placeholder={(TEXTS[value.language] ?? TEXTS.pl)[standard]} maxLength={max} value={page[key]} onChange={(text) => set({ [key]: text })} />
+            ))}
           </>
         )}
         <Button variant="primary" onClick={onClose}>

@@ -21,13 +21,21 @@ async def test_look_is_checked_and_reaches_the_guest(client: Any, settings: Any,
     page = {
         **CONVERSATION["page"],
         **{"icon": "phone", "image": PIXEL},
-        **{"button": "pill", "start_label": "Zadzwoń", "order": ["talk", "title"], "hidden": ["fields"]},
+        **{
+            "consent": "Zgadzam się",
+            "button": "pill",
+            "start_label": "Zadzwoń",
+            "order": ["talk", "title"],
+            "hidden": ["fields"],
+        },
     }
     saved = await client.put(f"{URL}/{ident}", json={**CONVERSATION, "page": page})
     assert saved.status_code == 200, saved.text
     look = (await client.get(base)).json()["look"]
     assert look["order"] == ["talk", "title", "intro", "captions", "fields"]  # brakujące dochodzą na końcu
     assert (look["icon"], look["image"], look["start_label"]) == ("phone", PIXEL, "Zadzwoń")
+
+    assert (look["consent"], look["notice"]) == ("Zgadzam się", "")
 
     for wrong in (
         {"accent": "#8b5cf6"},  # kolory daje motyw XBPM

@@ -137,18 +137,21 @@ export function mount(element, { api, token, locale, embedded = false, session =
     const pill = look().button === "pill";
     const label = look().start_label || t("start");
     const start = el("button", { type: "button", class: "tk-start", disabled: !preview, "data-shape": look().button, "aria-label": label, title: label, onclick: () => !preview && begin() }, face(look(), pill ? 24 : 44), pill && el("span", {}, label));
+    // własny tekst autora albo domyślny, z tymi samymi znacznikami {days} i {minutes}
+    const values = { days: info.keep_days, minutes: Math.round(info.max_seconds / 60) };
+    const words = (own, key) => (own ? Object.entries(values).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), own) : t(key, values));
     const consent = el("input", { type: "checkbox", onchange: (e) => (start.disabled = !e.target.checked) });
     screen(
       problem && alert(problem),
       ...arranged({ fields: form({})?.node, talk: el(
         "section",
         { class: "tk-card tk-center" },
-        el("p", {}, el("strong", {}, t("notice"))),
-        el("p", { class: "tk-muted" }, t("data", { days: info.keep_days })),
-        el("label", { class: "tk-consent" }, consent, el("span", {}, t("consent"))),
+        el("p", {}, el("strong", {}, words(look().notice, "notice"))),
+        el("p", { class: "tk-muted" }, words(look().data_note, "data")),
+        el("label", { class: "tk-consent" }, consent, el("span", {}, words(look().consent, "consent"))),
         start,
         !pill && look().start_label && el("p", { class: "tk-label", "aria-hidden": "true" }, look().start_label),
-        el("p", { class: "tk-muted" }, t("minutes", { minutes: Math.round(info.max_seconds / 60) })),
+        el("p", { class: "tk-muted" }, words(look().hint, "minutes")),
       ) }),
       info.guest && el("p", { class: "tk-muted" }, t("signed_in", { email: info.guest.email }), " ", el("button", { type: "button", onclick: signOut }, t("sign_out"))),
     );

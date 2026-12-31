@@ -26,6 +26,10 @@ def texts(conversation: dict[str, Any]) -> dict[str, tuple[str, int]]:
         "title": (page["title"], 120),
         "intro": (page["intro"], 4000),
         "start_label": (page.get("start_label", ""), 60),
+        "notice": (page.get("notice", ""), 300),
+        "data_note": (page.get("data_note", ""), 800),
+        "consent": (page.get("consent", ""), 200),
+        "hint": (page.get("hint", ""), 300),
         "greeting": (conversation["greeting"], 600),
         "goal": (conversation["goal"], 4000),
         "forbidden": (conversation["forbidden"], 4000),
@@ -71,7 +75,8 @@ def localized(conversation: dict[str, Any], translated: dict[str, str]) -> dict[
     else:
         page["title"] = ready.get("name", "")
     page["intro"] = ready.get("intro", page["intro"])
-    page["start_label"] = ready.get("start_label", page.get("start_label", ""))
+    for key in ("start_label", "notice", "data_note", "consent", "hint"):
+        page[key] = ready.get(key, page.get(key, ""))
     for key in ("greeting", "goal", "forbidden", "style"):
         result[key] = ready.get(key, result[key])
     for field in result["fields"]:

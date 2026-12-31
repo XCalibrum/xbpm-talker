@@ -7,6 +7,7 @@ export const HIDEABLE = ["intro", "captions", "fields"];
 
 export const LOOK = {
   icon: "mic", image: "", button: "circle", start_label: "",
+  notice: "", data_note: "", consent: "", hint: "",
   order: BLOCKS, hidden: [],
 };
 

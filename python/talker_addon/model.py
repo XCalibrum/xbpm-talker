@@ -74,6 +74,11 @@ class Page(_Body):
     image: str = Field("", max_length=200_000, pattern=IMAGE)
     button: Literal["circle", "pill"] = "circle"
     start_label: str = Field("", max_length=60)
+    #: teksty przy przycisku startu; puste: domyślne w języku gościa (informacji o AI nie da się usunąć)
+    notice: str = Field("", max_length=300)
+    data_note: str = Field("", max_length=800)
+    consent: str = Field("", max_length=200)
+    hint: str = Field("", max_length=300)
     order: list[Block] = Field(default_factory=lambda: list(BLOCKS), max_length=10)
     #: zgody i przycisku startu (``talk``) ani tytułu nie da się ukryć
     hidden: list[Literal["intro", "captions", "fields"]] = Field(default_factory=list, max_length=3)
