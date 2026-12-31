@@ -2,6 +2,7 @@
 
 ## 0.3.0 (2026-12-31)
 
+- W menu Talker stoi pod MCP, obok pozostałych dodatków.
 - Wygląd strony rozmowy układa się w podglądzie prawdziwej strony (przed, w trakcie, po): przeciąganie elementów,
   ukrywanie opisu, napisów i ustaleń, gotowe style, własny kolor, motyw, tło, ikona albo obrazek agenta, przycisk
   startu w kształcie koła albo z napisem. Informacja o AI i zgoda są zawsze widoczne.

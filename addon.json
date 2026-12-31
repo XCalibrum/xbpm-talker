@@ -10,5 +10,5 @@
     "pl": "Rozmowy głosowe z agentem: ustalasz, czego agent ma się dowiedzieć i jakim głosem mówi. Gość rozmawia na stronie z linku, po polsku albo po angielsku, a głos powstaje na serwerze XBPM.",
     "en": "Voice conversations with an agent: decide what it should find out and which voice it speaks with. The guest talks on a page from a link, in Polish or English, and speech is generated on the XBPM server."
   },
-  "menu": { "label": "Talker", "after": "/config/guests", "nested": false, "permission": "talker.view", "icon": "talk" }
+  "menu": { "label": "Talker", "after": "/config/mcp", "permission": "talker.view", "icon": "talk" }
 }
