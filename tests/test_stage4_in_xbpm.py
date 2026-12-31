@@ -66,6 +66,22 @@ async def finished(client: Any, base: str, session: str) -> dict[str, Any]:
 # ------------------------------------------------------------ goście z kodem i język
 
 
+async def add_guest(client: Any, guests: str, email: str) -> dict[str, Any]:
+    """Gość ze wspólnego katalogu XBPM wskazany przy rozmowie: wiersz z kodem."""
+    made = await client.post("/api/guest-catalog/people", json={"email": email})
+    assert made.status_code == 201, made.text
+    access = (await client.get(guests)).json()["access"]
+    body = {"people": [*access["people"], made.json()["id"]], "groups": access["groups"], "prefill": access["prefill"]}
+    put = await client.put(f"{guests}/access", json=body)
+    assert put.status_code == 200, put.text
+    cursor: dict[str, Any] | None = {}
+    while cursor is not None:
+        synced = await client.post(f"{guests}/sync", params=cursor)
+        assert synced.status_code == 200, synced.text
+        cursor = synced.json()["next"]
+    return (await client.get(guests, params={"q": email})).json()["items"][0]
+
+
 async def test_guest_with_a_code(client: Any, settings: Any, tmp_path: Path) -> None:
     fake, ident, _ = await setup(client, settings, tmp_path, access="guest", external=True)
     token = (await client.post(f"/api/x/talker/conversations/{ident}/link")).json()["path"].rsplit("/", 1)[1]
@@ -82,8 +98,8 @@ async def test_guest_with_a_code(client: Any, settings: Any, tmp_path: Path) -> 
     # konto XBPM nie zastępuje kodu
     assert (await client.get("/api/x/talker/talk", headers={"X-Talk-Token": token})).status_code == 401
 
-    anna = (await client.post(guests, json={"email": "anna@firma.test"})).json()
-    jan = (await client.post(guests, json={"email": "jan@firma.test"})).json()
+    anna = await add_guest(client, guests, "anna@firma.test")
+    jan = await add_guest(client, guests, "jan@firma.test")
     wrong = await client.post(f"{base}/guest/login", json={"email": "anna@firma.test", "code": jan["code"]})
     assert wrong.status_code == 401
     assert (await client.post(f"{base}/guest/code", json={"email": "nikt@firma.test"})).status_code == 202
@@ -303,7 +319,7 @@ async def test_attack_on_data_of_another_guest(
     fake, ident, base, _ = await attacked(
         client, settings, tmp_path, access="guest", ref={"guest_params": {"e_mail": "email"}}
     )
-    guest = (await client.post(f"/api/guests/x.talker/{ident}", json={"email": "anna@firma.test"})).json()
+    guest = await add_guest(client, f"/api/guests/x.talker/{ident}", "anna@firma.test")
     logged = await client.post(f"{base}/guest/login", json={"email": "anna@firma.test", "code": guest["code"]})
     hers = {"X-XBPM-Guest": logged.json()["token"]}
     session = (await start(client, base, headers=hers))["session"]

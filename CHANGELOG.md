@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- „Używane przez” przy gościach i poświadczeniach: nazwy są linkami do rozmowy albo ustawień.
-
 ## 0.2.0 (2026-12-31)
 
 - Własne uprawnienia: `talker.view` (menu, rozmowy, dziennik) i `talker.manage` (tworzenie i zmiany). Zastępują
@@ -12,6 +8,7 @@
 - Supertonic i Parakeet mogą działać na serwerze mowy w sieci (`server/` z dodatku Voice 0.5.0): adres i token w
   ustawieniach, sekcja „Tryb lokalny”.
 - Menu: Talker nie przejmuje już innych dodatków (np. Mail) pod siebie.
+- „Używane przez” przy gościach i poświadczeniach: nazwy są linkami do rozmowy albo ustawień.
 
 ## 0.1.0 (2026-12-30)
 
