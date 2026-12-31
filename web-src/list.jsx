@@ -39,7 +39,7 @@ export function ConversationList() {
       {items?.length > 0 && (
         <>
           <FilterBar viewToggle search={query} onSearch={(q) => (setQuery(q), setPage(1))} searchLabel={t("search")} label={t("search")} active={[]} />
-          <AlphaBar letters={ui.letterCounts(found.map((c) => c.name))} value={letter} onChange={(l) => (setLetter(l), setPage(1))} />
+          <AlphaBar top letters={ui.letterCounts(found.map((c) => c.name))} value={letter} onChange={(l) => (setLetter(l), setPage(1))} />
         </>
       )}
       {items && !items.length && <EmptyState icon={AudioLines} text={t("empty")} />}
@@ -71,7 +71,7 @@ export function ConversationList() {
           ))}
         </TileGrid>
       )}
-      <Pagination page={here} size={size} total={matching.length} onPage={setPage} onSize={(s) => (setSize(s), setPage(1))} />
+      <Pagination top page={here} size={size} total={matching.length} onPage={setPage} onSize={(s) => (setSize(s), setPage(1))} />
     </Page>
   );
 }
