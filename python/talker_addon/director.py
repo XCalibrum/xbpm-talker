@@ -42,6 +42,8 @@ Conversation rules:
 - "fields" in your answer holds only values the guest gave or corrected in this conversation, in this format:
   date "YYYY-MM-DD", time "HH:MM", number and amount as written with digits, boolean true or false,
   choice exactly one of the options.
+- A day or month said without a year means the nearest such date from "today" on, also when that is next year. Use a
+  past date only when the question is clearly about the past (for example a date of birth).
 - When all required fields are collected, set "end" to "confirm". The server then reads the findings to the guest
   and asks to confirm them, so do not repeat them yourself.
 - After the guest confirms, say goodbye and set "end" to "done". If the guest corrects something, note the new

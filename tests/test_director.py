@@ -99,3 +99,7 @@ def test_prompt_has_only_the_conversation() -> None:
     text = director.prompt(owned, transcript, {}, dt.date(2026, 12, 30))
     assert "Kartoteka" not in text and "u-1" not in text and "Tajna" not in text
     assert "2026-12-30 (Wednesday)" in text
+
+
+def test_a_date_without_a_year_is_the_nearest_one() -> None:
+    assert "without a year means the nearest such date" in director.system_prompt("pl")
