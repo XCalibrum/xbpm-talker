@@ -30,7 +30,6 @@ def texts(conversation: dict[str, Any]) -> dict[str, tuple[str, int]]:
         "goal": (conversation["goal"], 4000),
         "forbidden": (conversation["forbidden"], 4000),
         "style": (conversation["style"], 2000),
-        "fallback": (conversation.get("lookup_fallback", ""), 600),
     }
     for field in conversation["fields"]:
         prefix = f"f:{field['key']}:"
@@ -40,6 +39,7 @@ def texts(conversation: dict[str, Any]) -> dict[str, tuple[str, int]]:
             found[f"{prefix}o:{option_key(option)}"] = (option, 80)
     for process in conversation.get("processes") or []:
         found[f"p:{process['id']}:use"] = (process.get("use", ""), 300)
+        found[f"p:{process['id']}:fallback"] = (process.get("fallback", ""), 600)
     return found
 
 
@@ -74,7 +74,6 @@ def localized(conversation: dict[str, Any], translated: dict[str, str]) -> dict[
     page["start_label"] = ready.get("start_label", page.get("start_label", ""))
     for key in ("greeting", "goal", "forbidden", "style"):
         result[key] = ready.get(key, result[key])
-    result["lookup_fallback"] = ready.get("fallback", result.get("lookup_fallback", ""))
     for field in result["fields"]:
         prefix = f"f:{field['key']}:"
         field["name"] = ready.get(f"{prefix}name", field["name"])
@@ -83,6 +82,7 @@ def localized(conversation: dict[str, Any], translated: dict[str, str]) -> dict[
             wanted = {o: ready[k] for o in field["options"] if (k := f"{prefix}o:{option_key(o)}") in ready}
             field["labels"] = _labels(field["options"], wanted)
     for process in result.get("processes") or []:
-        if "use" in process:
-            process["use"] = ready.get(f"p:{process['id']}:use", process["use"])
+        for part in ("use", "fallback"):
+            if part in process:
+                process[part] = ready.get(f"p:{process['id']}:{part}", process[part])
     return result

@@ -8,9 +8,10 @@ Add-on for XBPM: voice conversations with an agent. Work in progress.
 
 - List of conversations (tiles and table, search, pages) and sharing.
 - Conversation editor: language (Polish or English), goal, what the agent should find out, what must not be said,
-  greeting, voice with preview, style, look of the page, link, limits.
+  greeting, voice with preview, style, look of the page, processes during the conversation, limits. Lists (options,
+  bans, result fields) are added in a window.
 - Conversation page from a link: consent, read only form, live captions, turn taking with the option to interrupt
-  the agent, end at any time. The link works for anyone who has it or only for signed in users, optionally also
+  the agent, end at any time. The link and access are set in the trigger service. The link works for anyone who has it or only for signed in users, optionally also
   through the XBPM bridge.
 - A conversation director fills the fields and asks follow up questions. It has no tools and no company data, and
   the server checks every value.

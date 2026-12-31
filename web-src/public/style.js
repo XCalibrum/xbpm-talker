@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Kolory z motywu XBPM (jasny i ciemny) albo wymuszone w rozmowie, akcent (`--a`) i kolor na nim (`--on`) z look.js.
+// Kolory z motywu XBPM (jasny i ciemny): akcent `--accent` i kolor tła na nim.
 
 export const CSS = `
-.tk{--a:25 103 210;--on:255 255 255;position:relative;isolation:isolate;color:rgb(var(--text,32 33 36));overflow-wrap:anywhere}
-.tk[data-theme=light]{--text:32 33 36;--muted:95 99 104;--surface:255 255 255;--raised:241 243 244;--border:218 220 224;--field:118 124 130;--bg:248 249 250;--danger:197 34 31;color-scheme:light}
-.tk[data-theme=dark]{--text:232 234 237;--muted:170 176 184;--surface:27 30 38;--raised:40 44 54;--border:58 63 75;--field:138 145 156;--bg:16 18 24;--danger:255 138 128;color-scheme:dark}
+.tk{--a:var(--accent,25 103 210);--on:var(--bg,255 255 255);position:relative;isolation:isolate;color:rgb(var(--text,32 33 36));overflow-wrap:anywhere}
 .tk .tk-back{position:fixed;inset:0;z-index:-1;pointer-events:none;background:rgb(var(--bg,248 249 250))}
-.tk[data-embedded] .tk-back{position:absolute;border-radius:1rem}
-.tk[data-embedded] .tk-body{padding:1.25rem}
-.tk[data-embedded][data-background=plain][data-theme=auto] .tk-back{display:none}
-.tk[data-embedded][data-background=plain][data-theme=auto] .tk-body{padding:0}
-.tk[data-background=soft] .tk-back{background:linear-gradient(rgb(var(--a) / .1),rgb(var(--a) / .1)),rgb(var(--bg,248 249 250))}
-.tk[data-background=gradient] .tk-back{background:linear-gradient(165deg,rgb(var(--a) / .38),rgb(var(--a) / .06) 55%,transparent),rgb(var(--bg,248 249 250))}
-.tk[data-background=glow] .tk-back{background:radial-gradient(60% 45% at 50% 38%,rgb(var(--a) / .34),transparent),radial-gradient(45% 35% at 90% 0,rgb(var(--a) / .2),transparent),radial-gradient(45% 35% at 5% 100%,rgb(var(--a) / .2),transparent),rgb(var(--bg,248 249 250))}
+.tk[data-embedded] .tk-back{display:none}
 .tk .tk-body{display:flex;flex-direction:column;gap:1.25rem;padding-bottom:2rem}
 .tk h1{font-size:clamp(1.6rem,5vw,2.2rem);font-weight:700;line-height:1.2;margin:.5rem 0 0;text-align:center;text-wrap:balance}
 .tk h2{font-size:1rem;font-weight:600;margin:0 0 .6rem}
@@ -61,7 +53,10 @@ export const CSS = `
 .tk .tk-alert{border:1px solid rgb(var(--danger,197 34 31));color:rgb(var(--danger,197 34 31));background:rgb(var(--surface,255 255 255));border-radius:.7rem;padding:.6rem .8rem}
 .tk .tk-pick{position:relative;border-radius:1.1rem;cursor:grab;outline:2px dashed transparent;outline-offset:.3rem}
 .tk .tk-pick:hover{outline-color:rgb(var(--a) / .6)}
-.tk .tk-pick:focus-visible,.tk .tk-pick[aria-pressed=true]{outline:2px solid rgb(var(--a))}
+.tk .tk-pick:focus-visible,.tk .tk-pick:focus-within{outline:2px solid rgb(var(--a))}
+.tk .tk-tools{position:absolute;top:-.6rem;right:-.6rem;display:flex;gap:.25rem;z-index:2}
+.tk button.tk-tool{display:grid;place-items:center;width:1.6rem;height:1.6rem;min-height:0;padding:0;border-radius:.4rem;border:1px solid rgb(var(--border,218 220 224));background:rgb(var(--surface,255 255 255));color:rgb(var(--muted,95 99 104));cursor:pointer}
+.tk button.tk-grip{cursor:grab}
 .tk .tk-pick[data-drop=before]::before,.tk .tk-pick[data-drop=after]::before{content:"";position:absolute;left:0;right:0;height:4px;border-radius:4px;background:rgb(var(--a));z-index:1}
 .tk .tk-pick[data-drop=before]::before{top:-.75rem}
 .tk .tk-pick[data-drop=after]::before{bottom:-.75rem}

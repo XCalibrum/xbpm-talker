@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from talker_addon import agent, journal
 from talker_addon.languages import option_key, texts
-from talker_addon.model import ACCENTS, ConversationIn, Settings
+from talker_addon.model import Access, ConversationIn, Settings
 from talker_addon.speech import PIPER_VOICES, SUPERTONIC_VOICES, VOICES, Speech
 from talker_addon.spoken import spoken
 from talker_addon.store import Store
@@ -87,7 +87,7 @@ def create_router(host: Any) -> APIRouter:
         return row
 
     def public(actor: Any, row: dict[str, Any]) -> dict[str, Any]:
-        row = {"access": "link", "external": False, "lookup_timeout": 45, "lookup_fallback": "", **row}
+        row = {"access": "link", "external": False, **row}
         can_edit = host.can_edit(actor, row["owner_id"])
         link = (
             {
@@ -212,6 +212,19 @@ def create_router(host: Any) -> APIRouter:
 
     # ------------------------------------------------------------ link dla gościa
 
+    @router.put("/conversations/{ident}/access")
+    async def set_access(ident: str, body: Access, actor: Any = author, s: AsyncSession = session) -> dict[str, Any]:
+        row = edit(actor, ident)
+        if body.access == "guest" and not hasattr(host, "guest_visitor"):
+            raise host.error("Goście z kodem wymagają nowszej wersji XBPM.")
+        kept = {k: v for k, v in row.items() if k not in ("id", "owner_id", "visibility", "updated")}
+        store.save(ident, {**kept, **body.model_dump()})
+        if body.access != "guest":
+            store.forget_sealed_link(ident)
+        host.record_audit(s, "conversation_update", ident, {"name": row["name"]}, actor_id=actor.user_id)
+        await s.commit()
+        return public(actor, view(actor, ident))
+
     @router.post("/conversations/{ident}/link", status_code=201)
     async def make_link(ident: str, actor: Any = author, s: AsyncSession = session) -> dict[str, str]:
         """Nowy link zastępuje poprzedni. Widać go tylko teraz: w bazie zostaje skrót."""
@@ -267,7 +280,6 @@ def create_router(host: Any) -> APIRouter:
             "translations": hasattr(host, "field_values"),
             "voice": current.voice,
             "limits": current.limits.model_dump(),
-            "accents": list(ACCENTS),
             "voices": [{"id": v, "label": voice_label(v), "ready": speech.ready(v, piper)} for v in VOICES],
         }
 

@@ -14,7 +14,6 @@ from talker_addon.speech import DEFAULT_VOICE, VOICES
 
 Mode = Literal["local", "openai"]
 FieldType = Literal["text", "number", "date", "time", "boolean", "choice", "amount", "phone", "email"]
-ACCENTS = ("indigo", "blue", "green", "orange", "rose", "slate")
 #: elementy strony rozmowy, te same co w ``web-src/public/look.js``
 BLOCKS = ("title", "intro", "talk", "captions", "fields")
 Block = Literal["title", "intro", "talk", "captions", "fields"]
@@ -67,14 +66,10 @@ def slug(name: str) -> str:
 
 
 class Page(_Body):
-    """Wygląd strony rozmowy."""
+    """Wygląd strony rozmowy. Kolory daje motyw XBPM."""
 
     title: str = Field("", max_length=120)
     intro: str = Field("", max_length=4000)
-    #: nazwa z ``ACCENTS`` albo ``#rrggbb``
-    accent: str = Field("indigo", pattern=rf"^({'|'.join(ACCENTS)}|#[0-9a-fA-F]{{6}})$")
-    theme: Literal["auto", "light", "dark"] = "auto"
-    background: Literal["plain", "soft", "gradient", "glow"] = "plain"
     icon: str = Field("mic", pattern=rf"^({'|'.join(ICONS)})$")
     image: str = Field("", max_length=200_000, pattern=IMAGE)
     button: Literal["circle", "pill"] = "circle"
@@ -104,11 +99,27 @@ class ProcessRef(_Body):
     say: list[str] = Field(default_factory=list, max_length=30)
     #: parametry wypełniane przez serwer danymi zalogowanego gościa, model ich nie widzi i nie może zmienić
     guest_params: dict[str, Literal["email", "name", "record_id"]] = Field(default_factory=dict, max_length=20)
+    #: ile sekund czekamy na wynik, potem agent mówi komunikat zastępczy
+    timeout: int = Field(45, ge=5, le=180)
+    fallback: str = Field("", max_length=600)
 
     @field_validator("say")
     @classmethod
     def _say(cls, value: list[str]) -> list[str]:
         return list(dict.fromkeys(v.strip()[:80] for v in value if v.strip()))
+
+
+class Access(_Body):
+    """Kto wejdzie z linku. Ustawia się to w wyzwalaczu rozmowy."""
+
+    access: Literal["link", "login", "guest"] = "link"
+    external: bool = False
+
+    @model_validator(mode="after")
+    def _inside(self) -> Access:
+        if self.access == "login":
+            self.external = False
+        return self
 
 
 class ConversationIn(_Body):
@@ -130,9 +141,6 @@ class ConversationIn(_Body):
     style: str = Field("", max_length=2000)
     page: Page = Field(default_factory=Page)
     processes: list[ProcessRef] = Field(default_factory=list, max_length=20)
-    #: ile sekund czekamy na proces, potem agent mówi komunikat zastępczy
-    lookup_timeout: int = Field(45, ge=5, le=180)
-    lookup_fallback: str = Field("", max_length=600)
     limits: Limits = Field(default_factory=Limits)
 
     @field_validator("voice")

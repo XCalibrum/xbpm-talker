@@ -88,7 +88,7 @@ CONVERSATION = {
         {"name": "Termin", "type": "date", "required": True},
         {"name": "Uwagi"},
     ],
-    "page": {"title": "Wizyta", "intro": "Umówimy termin.", "accent": "green"},
+    "page": {"title": "Wizyta", "intro": "Umówimy termin."},
 }
 
 

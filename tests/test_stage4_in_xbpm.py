@@ -190,7 +190,7 @@ async def test_lookup_that_fails_says_the_fallback(
     agent_reply(lambda _: "Marża MARZA-42, bez JSON")
     fake, ident, _ = await setup(client, settings, tmp_path)
     pid = await process(client)
-    body = {**CONVERSATION, "processes": [reference(pid)], "lookup_fallback": "Oddzwonimy w tej sprawie."}
+    body = {**CONVERSATION, "processes": [reference(pid, fallback="Oddzwonimy w tej sprawie.")]}
     assert (await client.put(f"/api/x/talker/conversations/{ident}", json=body)).status_code == 200
     token = (await client.post(f"/api/x/talker/conversations/{ident}/link")).json()["path"].rsplit("/", 1)[1]
     base = f"/api/public-x/talker/{token}"

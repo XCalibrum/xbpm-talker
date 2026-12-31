@@ -4,8 +4,11 @@
 
 - W menu Talker stoi pod MCP, obok pozostałych dodatków.
 - Wygląd strony rozmowy układa się w podglądzie prawdziwej strony (przed, w trakcie, po): przeciąganie elementów,
-  ukrywanie opisu, napisów i ustaleń, gotowe style, własny kolor, motyw, tło, ikona albo obrazek agenta, przycisk
-  startu w kształcie koła albo z napisem. Informacja o AI i zgoda są zawsze widoczne.
+  ukrywanie i przywracanie opisu, napisów i ustaleń, ustawienia elementu po kliknięciu (ikona albo obrazek agenta,
+  przycisk startu w kształcie koła albo z napisem). Kolory daje motyw XBPM. Informacja o AI i zgoda są zawsze widoczne.
+- Link do rozmowy i dostęp są w usłudze wyzwalającej „Rozmowa”, nie w edytorze rozmowy.
+- Czas czekania i komunikat na wypadek niepowodzenia są osobne dla każdego procesu, proces odpina się z jego sekcji.
+- Opcje, zakazy i pola wyniku to listy z dodawaniem w oknie, a pola do zebrania to zwarte wiersze.
 - Klocek „Rozmowa z agentem” w edytorze stron XBPM (moduł `addons` 0.16.0). Działa także przy wyłączonym linku.
   Rozmowy, która jest na stronie, nie da się usunąć ani zmienić agentem.
 - Nowy wygląd strony rozmowy: większy przycisk, animacja mówienia i słuchania, czytelność własnego koloru pilnowana

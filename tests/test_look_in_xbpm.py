@@ -16,21 +16,21 @@ async def test_look_is_checked_and_reaches_the_guest(client: Any, settings: Any,
     _, ident, token = await setup(client, settings, tmp_path)
     base = f"/api/public-x/talker/{token}"
     look = (await client.get(base)).json()["look"]  # rozmowa sprzed tych ustawień dostaje domyślne
-    assert look["accent"] == "green" and look["icon"] == "mic" and look["theme"] == "auto"
+    assert look["icon"] == "mic" and "accent" not in look and "theme" not in look
 
     page = {
         **CONVERSATION["page"],
-        **{"accent": "#8b5cf6", "theme": "dark", "background": "glow", "icon": "phone", "image": PIXEL},
+        **{"icon": "phone", "image": PIXEL},
         **{"button": "pill", "start_label": "Zadzwoń", "order": ["talk", "title"], "hidden": ["fields"]},
     }
     saved = await client.put(f"{URL}/{ident}", json={**CONVERSATION, "page": page})
     assert saved.status_code == 200, saved.text
     look = (await client.get(base)).json()["look"]
     assert look["order"] == ["talk", "title", "intro", "captions", "fields"]  # brakujące dochodzą na końcu
-    assert (look["accent"], look["image"], look["start_label"]) == ("#8b5cf6", PIXEL, "Zadzwoń")
+    assert (look["icon"], look["image"], look["start_label"]) == ("phone", PIXEL, "Zadzwoń")
 
     for wrong in (
-        {"accent": "red;}"},
+        {"accent": "#8b5cf6"},  # kolory daje motyw XBPM
         {"image": "https://example.com/a.png"},
         {"image": "data:image/svg+xml;base64,PHN2Zz4="},
         {"icon": "nieznana"},
@@ -38,6 +38,30 @@ async def test_look_is_checked_and_reaches_the_guest(client: Any, settings: Any,
     ):
         bad = await client.put(f"{URL}/{ident}", json={**CONVERSATION, "page": {**page, **wrong}})
         assert bad.status_code == 422, wrong
+
+
+async def test_old_record_and_access_from_the_trigger(client: Any, settings: Any, tmp_path: Path) -> None:
+    _, ident, token = await setup(client, settings, tmp_path)
+    store = client._transport.app.state.addons.load("talker").router.store
+    old = store.conversation(ident)
+    for gone in ("id", "owner_id", "visibility", "updated"):
+        del old[gone]
+    old.update(lookup_timeout=90, lookup_fallback="Oddzwonimy.", processes=[{"id": "p1", "name": "Terminy"}])
+    old["page"].update(accent="rose", theme="dark", background="glow")
+    store.save(ident, old)
+    read = store.conversation(ident)
+    assert read["processes"] == [{"id": "p1", "name": "Terminy", "timeout": 90, "fallback": "Oddzwonimy."}]
+    assert "lookup_timeout" not in read and "accent" not in read["page"]
+
+    changed = await client.put(f"{URL}/{ident}/access", json={"access": "login", "external": True})
+    assert changed.status_code == 200, changed.text
+    assert (changed.json()["access"], changed.json()["external"], changed.json()["name"]) == (
+        "login",
+        False,
+        old["name"],
+    )
+    assert (await client.get(f"/api/public-x/talker/{token}")).json()["access"] == "login"
+    assert (await client.put(f"{URL}/{ident}/access", json={"access": "kazdy"})).status_code == 422
 
 
 async def test_conversation_on_an_xbpm_page(client: Any, settings: Any, tmp_path: Path) -> None:

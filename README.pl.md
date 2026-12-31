@@ -8,19 +8,20 @@ Dodatek do XBPM: rozmowy głosowe z agentem. W budowie.
 
 - Lista rozmów (kafelki i tabela, szukanie, strony) i udostępnianie.
 - Edytor rozmowy: język (polski albo angielski), cel, czego agent ma się dowiedzieć, czego nie wolno mówić,
-  powitanie, głos z odsłuchem, styl, wygląd strony, link, limity.
+  powitanie, głos z odsłuchem, styl, wygląd strony, procesy w trakcie, limity. Listy (opcje, zakazy, pola wyniku)
+  dodaje się w oknie.
 - Strona rozmowy z linku: zgoda, formularz tylko do odczytu, napisy na żywo, rozmowa na zmianę z możliwością
-  przerwania agentowi, koniec w każdej chwili. Dostęp: bez logowania, tylko zalogowani albo gość z kodem (goście
+  przerwania agentowi, koniec w każdej chwili. Link i dostęp ustawia się w usłudze wyzwalającej: bez logowania, tylko zalogowani albo gość z kodem (goście
   XBPM), na życzenie także z zewnątrz przez most XBPM.
-- Wygląd strony układa się w podglądzie: przeciąganie elementów, gotowe style, własny kolor, tło, motyw, ikona albo
-  obrazek agenta i napis przycisku. Informacja o AI i zgoda są zawsze widoczne.
+- Wygląd strony układa się w podglądzie: przeciąganie elementów, ukrywanie i przywracanie, ustawienia po kliknięciu
+  (tytuł, opis, ikona albo obrazek agenta, przycisk). Kolory daje motyw XBPM. Informacja o AI i zgoda są zawsze widoczne.
 - Klocek „Rozmowa z agentem” w edytorze stron XBPM (wymaga modułu `addons` 0.16.0).
 - Gość dostaje swój język przeglądarki (polski albo angielski), w zapasie język rozmowy.
 - Teksty autora (tytuł, opis, powitanie, cel, zakazy, styl, nazwy i wskazówki pól, opcje, komunikat zastępczy) mają
   wersje językowe jak w formularzach XBPM: ikona tłumaczeń przy polu, po dodaniu rozmowy. Bez tłumaczenia gość dostaje
   tekst autora. Zbierane dane i wartości dla procesów nie zależą od języka. Wymaga XBPM z modułem `addons` 0.12.0.
 - Procesy w trakcie rozmowy: agent widzi tylko opis, a z wyniku (JSON) tylko dozwolone pola. Parametry z danymi
-  gościa wstawia serwer. Gdy proces nie zdąży albo się nie uda, pada komunikat zastępczy.
+  gościa wstawia serwer. Każdy proces ma własny czas czekania i komunikat na wypadek, gdy nie zdąży albo się nie uda.
 - Przed końcem serwer sam czyta ustalenia i czeka na potwierdzenie. Strażnik przerywa próby obejścia zasad.
 - Reżyser może działać na własnym serwerze modelu: [docs/model-server.md](docs/model-server.md).
 - Reżyser rozmowy wypełnia pola i dopytuje. Nie ma narzędzi ani danych firmy, a każdą wartość sprawdza serwer.

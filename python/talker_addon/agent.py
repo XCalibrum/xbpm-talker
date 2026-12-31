@@ -49,9 +49,6 @@ _PROPERTIES: dict[str, Any] = {
         "properties": {
             "title": {"type": "string"},
             "intro": {"type": "string"},
-            "accent": {"type": "string", "description": "kolor #rrggbb"},
-            "theme": {"type": "string", "enum": ["auto", "light", "dark"]},
-            "background": {"type": "string", "enum": ["plain", "soft", "gradient", "glow"]},
             "icon": {"type": "string", "enum": list(ICONS)},
             "button": {"type": "string", "enum": ["circle", "pill"], "description": "pill = przycisk z napisem"},
             "start_label": {"type": "string", "description": "napis przycisku startu"},
@@ -182,7 +179,7 @@ def agent_tools(host: Any, store: Store, journal: Journal) -> dict[str, Any]:
                 "effect": "create",
                 "link": "/addons/talker/{}",
                 "description": "Nowa rozmowa głosowa Talker z opisu: cel i pola do zebrania. Link dla gościa włącza "
-                "człowiek na ekranie rozmowy, tam też wybiera dostęp i procesy w trakcie.",
+                "człowiek w wyzwalaczu rodzaju „Rozmowa”, a procesy w trakcie dodaje na ekranie rozmowy.",
                 "input_schema": _schema(_PROPERTIES, ["name", "goal"]),
                 "run": create,
             },

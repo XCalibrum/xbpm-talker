@@ -1,21 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-/** Wygląd strony rozmowy: kolory, ikony, kolejność elementów. Wspólne dla strony gościa i edytora (podgląd). */
-
-export const ACCENTS = {
-  indigo: ["67 56 202", "165 180 252"],
-  blue: ["25 103 210", "104 160 255"],
-  green: ["19 115 51", "84 214 151"],
-  orange: ["166 74 0", "255 166 87"],
-  rose: ["190 18 60", "253 140 166"],
-  slate: ["71 85 105", "176 190 210"],
-};
+/** Wygląd strony rozmowy: ikony, kolejność elementów. Wspólne dla strony gościa i edytora (podgląd). */
 
 /** Elementy strony w domyślnej kolejności. Rozmowy (zgoda i przycisk startu) nie da się ukryć. */
 export const BLOCKS = ["title", "intro", "talk", "captions", "fields"];
 export const HIDEABLE = ["intro", "captions", "fields"];
 
 export const LOOK = {
-  accent: "indigo", theme: "auto", background: "plain", icon: "mic", image: "", button: "circle", start_label: "",
+  icon: "mic", image: "", button: "circle", start_label: "",
   order: BLOCKS, hidden: [],
 };
 
@@ -35,39 +26,6 @@ export const ICONS = {
   help: "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0z M4.93 4.93l4.24 4.24 M14.83 9.17l4.24-4.24 M14.83 14.83l4.24 4.24 M9.17 14.83l-4.24 4.24 M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0z",
 };
 
-const channels = (text) => text.split(" ").map(Number);
-const luminance = (rgb) => {
-  const [r, g, b] = rgb.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
-export const contrast = (a, b) => {
-  const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m);
-  return (x + 0.05) / (y + 0.05);
-};
-
-/** Kolor akcentu czytelny na tle strony: własny kolor autora jest w razie potrzeby przyciemniany albo rozjaśniany. */
-export function accentOf(accent, dark) {
-  if (ACCENTS[accent]) return ACCENTS[accent][dark ? 1 : 0];
-  if (!/^#[0-9a-f]{6}$/i.test(accent)) return ACCENTS.indigo[dark ? 1 : 0];
-  let rgb = [1, 3, 5].map((i) => parseInt(accent.slice(i, i + 2), 16));
-  const surface = dark ? [32, 33, 36] : [255, 255, 255];
-  const toward = dark ? 255 : 0;
-  for (let n = 0; n < 40 && contrast(rgb, surface) < 4.5; n++) rgb = rgb.map((v) => Math.round(v + (toward - v) * 0.08));
-  return rgb.join(" ");
-}
-
-/** Kolor ikony i napisu na tle akcentu. */
-export const onAccent = (accent) => (contrast(channels(accent), [255, 255, 255]) >= contrast(channels(accent), [17, 24, 39]) ? "255 255 255" : "17 24 39");
-
 /** Pełna kolejność: elementy, których brakuje w zapisanej, dochodzą na końcu. */
 export const orderOf = (look) => [...new Set([...(look.order ?? []).filter((k) => BLOCKS.includes(k)), ...BLOCKS])];
 export const visibleBlocks = (look) => orderOf(look).filter((k) => !(HIDEABLE.includes(k) && (look.hidden ?? []).includes(k)));
-
-export function paint(node, look) {
-  const dark = look.theme === "dark" || (look.theme !== "light" && document.documentElement.classList.contains("dark"));
-  const accent = accentOf(look.accent, dark);
-  node.dataset.theme = look.theme ?? "auto";
-  node.dataset.background = look.background ?? "plain";
-  node.style.setProperty("--a", accent);
-  node.style.setProperty("--on", onAccent(accent));
-}

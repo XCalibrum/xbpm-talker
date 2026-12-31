@@ -126,7 +126,7 @@ class Talk:
         row = self.store.by_token(token)
         if row is None:
             raise self.fail("Nie ma takiej strony.", 404)
-        return {"language": "pl", "access": "link", "lookup_timeout": 45, "lookup_fallback": "", **row}
+        return {"language": "pl", "access": "link", **row}
 
     def state(self, conversation: dict[str, Any], key: str, *, ended_ok: bool = False) -> dict[str, Any]:
         state = self.store.session(key, conversation["id"])
@@ -336,14 +336,16 @@ class Talk:
             "name": process["name"],
             "about": source["about"],
             "say": ref["say"],
-            "deadline": time.time() + conversation["lookup_timeout"],
+            "process": ref["id"],
+            "deadline": time.time() + ref.get("timeout", 45),
         }
 
-    def fallback(self, conversation: dict[str, Any], language: str) -> tuple[str, str]:
-        """Komunikat zastępczy i język, w którym jest napisany."""
-        own = conversation.get("lookup_fallback", "").strip()
+    def fallback(self, conversation: dict[str, Any], language: str, process_id: str) -> tuple[str, str]:
+        """Komunikat zastępczy procesu i język, w którym jest napisany."""
+        ref = next((p for p in conversation.get("processes") or [] if p["id"] == process_id), {})
+        own = ref.get("fallback", "").strip()
         if own:
-            return own, self.written_in(conversation, "fallback", language)
+            return own, self.written_in(conversation, f"p:{process_id}:fallback", language)
         return director.phrase(language, "no_data"), language
 
     async def resolve(self, conversation: dict[str, Any], key: str, pending: dict[str, Any]) -> dict[str, Any] | None:
@@ -381,7 +383,7 @@ class Talk:
             language = data["language"]
             if direct == "handoff":
                 return self.say(data, director.phrase(language, direct))
-            return self.say(data, *self.fallback(conversation, language))
+            return self.say(data, *self.fallback(conversation, language, pending.get("process", "")))
 
         state, turn = self.update(key, done)
         if turn is None:
@@ -572,7 +574,9 @@ class Talk:
                     data["confirm"], data["confirm_seq"] = dict(values), data["seq"]
                     text = director.summary(conversation, language, values, female)
             elif answer["lookup"] and not pending and not started:
-                text, spoken = self.fallback(conversation, language)
+                wanted = answer["lookup"]["source"]
+                asked = next((ref["id"] for source, ref, _ in sources if source["source"] == wanted), "")
+                text, spoken = self.fallback(conversation, language, asked)
             return self.say(data, text, spoken)
 
         state, turn = self.update(key, add)

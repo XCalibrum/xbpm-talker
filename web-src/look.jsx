@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-/** Sekcja „Wygląd strony rozmowy”: podgląd prawdziwej strony gościa, w którym elementy się przeciąga i wybiera. */
+/**
+ * Sekcja „Wygląd strony rozmowy”: podgląd prawdziwej strony gościa. Elementy się przeciąga, kliknięcie otwiera ich
+ * ustawienia w oknie, a ukryte czekają nad podglądem na przeciągnięcie z powrotem. Kolory daje motyw XBPM.
+ */
 import { ui } from "@xbpm/sdk";
-import { ArrowDown, ArrowUp, ImagePlus, Trash2 } from "lucide-react";
+import { ImagePlus, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Captioned } from "./common";
 import { mount } from "./public/index";
-import { accentOf, ACCENTS, BLOCKS, HIDEABLE, ICONS, LOOK, orderOf } from "./public/look";
+import { HIDEABLE, ICONS, LOOK, orderOf } from "./public/look";
 import { useTexts } from "./texts";
 
 const SCREENS = ["start", "talk", "end"];
-/** Gotowe style: zmieniają kolory, tło i przycisk, nie ruszają treści ani kolejności. */
-const STYLES = {
-  calm: { accent: "blue", theme: "auto", background: "plain", button: "circle" },
-  sea: { accent: "#0e7490", theme: "light", background: "gradient", button: "circle" },
-  night: { accent: "#8b5cf6", theme: "dark", background: "glow", button: "circle" },
-  warm: { accent: "#c2410c", theme: "light", background: "soft", button: "pill" },
-  fresh: { accent: "#15803d", theme: "light", background: "glow", button: "pill" },
-  elegant: { accent: "#d4a94e", theme: "dark", background: "plain", button: "pill" },
-};
+/** elementy, które mają co ustawiać */
+const EDITABLE = ["title", "intro", "talk"];
 const IMAGE_SIDE = 320;
+const GRIP = "M9 5h.01 M9 12h.01 M9 19h.01 M15 5h.01 M15 12h.01 M15 19h.01";
+const CROSS = "M18 6 6 18 M6 6l12 12";
 
 const EXAMPLES = {
   pl: { text: "Anna Przykładowa", number: 2, amount: "150 zł", date: "2027-01-05", time: "9:30", phone: "600 000 000", email: "anna@example.com", boolean: true, answer: "Chętnie, pasuje mi piątego stycznia rano." },
@@ -43,72 +41,126 @@ export function moved(order, key, target, after) {
   return next;
 }
 
-function Preview({ value, screen, selected, onSelect, onOrder, days, minutes }) {
+function glyph(path) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: 14, height: 14, fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linecap": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  line.setAttribute("d", path);
+  svg.append(line);
+  return svg;
+}
+
+/** `dragged` jest wspólne z paletą ukrytych elementów, żeby dało się je przeciągnąć na stronę. */
+function Preview({ value, screen, dragged, onOpen, onDrop, onMove, onHide, days, minutes }) {
   const t = useTexts();
   const box = useRef(null);
   const latest = useRef({});
-  latest.current = { onSelect, onOrder };
+  latest.current = { onOpen, onDrop, onMove, onHide };
   const { page, language } = value;
   const example = EXAMPLES[language] ?? EXAMPLES.pl;
-  const fields = value.fields.filter((f) => f.name.trim()).map((f) => ({ key: `r${f.row}`, name: f.name, type: f.type, required: f.required, sample: f.type === "choice" ? f.options_text.split("\n")[0] : example[f.type] }));
-  const state = JSON.stringify([page, screen, selected, language, value.name, value.greeting, fields, days, minutes]);
+  const fields = value.fields.filter((f) => f.name.trim()).map((f) => ({ key: `r${f.row}`, name: f.name, type: f.type, required: f.required, sample: f.type === "choice" ? f.options[0] : example[f.type] }));
+  const state = JSON.stringify([page, screen, language, value.name, value.greeting, fields, days, minutes]);
 
   useEffect(() => {
     const host = box.current;
-    const order = orderOf(page);
-    let dragged = "";
     const block = (key, node) => {
       const wrap = document.createElement("div");
       node.inert = true; // przyciski w podglądzie nic nie robią, kliknięcie wybiera element
-      wrap.append(node);
-      Object.assign(wrap, { className: "tk-pick", draggable: true, tabIndex: 0 });
+      const tools = document.createElement("span");
+      tools.className = "tk-tools";
+      const grip = document.createElement("button");
+      grip.type = "button";
+      grip.className = "tk-tool tk-grip";
+      grip.title = t("field_move");
+      grip.setAttribute("aria-label", `${t("field_move")}: ${t(`block_${key}`)}`);
+      grip.append(glyph(GRIP));
+      grip.addEventListener("click", (e) => e.stopPropagation());
+      grip.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+        e.preventDefault();
+        latest.current.onMove(key, e.key === "ArrowUp" ? -1 : 1);
+      });
+      tools.append(grip);
+      if (HIDEABLE.includes(key)) {
+        const hide = document.createElement("button");
+        hide.type = "button";
+        hide.className = "tk-tool";
+        hide.title = t("look_hide");
+        hide.setAttribute("aria-label", `${t("look_hide")}: ${t(`block_${key}`)}`);
+        hide.append(glyph(CROSS));
+        hide.addEventListener("click", (e) => {
+          e.stopPropagation();
+          latest.current.onHide(key);
+        });
+        hide.addEventListener("keydown", (e) => e.stopPropagation());
+        tools.append(hide);
+      }
+      wrap.append(node, tools);
+      Object.assign(wrap, { className: "tk-pick", draggable: true });
       wrap.dataset.key = key;
-      wrap.setAttribute("role", "button");
+      wrap.setAttribute("role", "group");
       wrap.setAttribute("aria-label", t(`block_${key}`));
-      wrap.setAttribute("aria-pressed", String(key === selected));
+      if (EDITABLE.includes(key)) {
+        wrap.tabIndex = 0;
+        wrap.addEventListener("click", () => latest.current.onOpen(key));
+        wrap.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          latest.current.onOpen(key);
+        });
+      }
       const after = (e) => {
         const area = wrap.getBoundingClientRect();
         return e.clientY > area.top + area.height / 2;
       };
-      wrap.addEventListener("click", () => latest.current.onSelect(key));
-      wrap.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          latest.current.onSelect(key);
-        }
-      });
       wrap.addEventListener("dragstart", (e) => {
-        dragged = key;
+        dragged.current = key;
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", key);
       });
       wrap.addEventListener("dragover", (e) => {
-        if (!dragged || dragged === key) return;
+        if (!dragged.current || dragged.current === key) return;
         e.preventDefault();
         wrap.dataset.drop = after(e) ? "after" : "before";
       });
       wrap.addEventListener("dragleave", () => delete wrap.dataset.drop);
-      wrap.addEventListener("dragend", () => (dragged = ""));
+      wrap.addEventListener("dragend", () => (dragged.current = ""));
       wrap.addEventListener("drop", (e) => {
         delete wrap.dataset.drop;
-        if (!dragged) return;
+        if (!dragged.current) return;
         e.preventDefault();
-        latest.current.onOrder(moved(order, dragged, key, after(e)), dragged);
-        dragged = "";
+        e.stopPropagation();
+        latest.current.onDrop(dragged.current, key, after(e));
+        dragged.current = "";
       });
       return wrap;
     };
-    const focused = host.contains(document.activeElement);
     const info = { title: page.title.trim() || value.name.trim() || t("new_title"), intro: page.intro, look: page, language, fields, keep_days: days, max_seconds: minutes * 60 };
     const values = Object.fromEntries(fields.map((f, i) => [f.key, screen === "end" || i === 0 ? f.sample : null]));
     const captions = [["agent", value.greeting.trim() || t(`sample_${language}`)], ["guest", example.answer]];
-    const clean = mount(host, { api: "", token: "", locale: language, preview: { info, screen, block, values, captions } });
-    if (focused) host.querySelector(`[data-key="${selected}"]`)?.focus();
-    return clean;
+    // pusty element też musi być widać, żeby dało się go kliknąć i usunąć
+    const empty = { intro: t("look_intro_empty"), fields: t("look_fields_empty") };
+    return mount(host, { api: "", token: "", locale: language, preview: { info, screen, block, values, captions, empty } });
     // stan jest porównywany po treści
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
-  return <div ref={box} role="group" aria-label={t("look_preview")} className="mx-auto w-full max-w-2xl" data-testid="look-preview" />;
+  return (
+    <div
+      ref={box}
+      role="group"
+      aria-label={t("look_preview")}
+      className="mx-auto w-full max-w-2xl"
+      data-testid="look-preview"
+      onDragOver={(e) => dragged.current && e.preventDefault()}
+      onDrop={(e) => {
+        if (!dragged.current) return;
+        e.preventDefault();
+        latest.current.onDrop(dragged.current);
+        dragged.current = "";
+      }}
+    />
+  );
 }
 
 function Icons({ page, onChange }) {
@@ -155,114 +207,102 @@ function Icons({ page, onChange }) {
   );
 }
 
-const hex = (accent) => (accent.startsWith("#") ? accent : `#${ACCENTS[accent][0].split(" ").map((v) => Number(v).toString(16).padStart(2, "0")).join("")}`);
-
-function Colors({ page, onChange }) {
+function ElementModal({ element, value, page, set, translate, from, onClose }) {
   const t = useTexts();
+  const { Button, InputField, Modal, Segmented, TextArea } = ui;
   return (
-    <Captioned text={t("accent")}>
-      <div role="group" aria-label={t("accent")} className="flex flex-wrap items-center gap-2">
-        {Object.keys(ACCENTS).map((key) => (
-          <button key={key} type="button" aria-pressed={page.accent === key} aria-label={t(`accent_${key}`)} title={t(`accent_${key}`)} onClick={() => onChange({ accent: key })} style={{ background: hex(key) }} className={`h-9 w-9 rounded-full border-2 ${page.accent === key ? "border-text" : "border-transparent"}`} />
-        ))}
-        <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-border px-2 py-1 text-sm">
-          <input type="color" value={hex(page.accent)} onChange={(e) => onChange({ accent: e.target.value })} className="h-7 w-9 cursor-pointer border-0 bg-transparent p-0" />
-          {t("accent_own")}
-        </label>
+    <Modal open onOpenChange={(open) => !open && onClose()} title={t(`block_${element}`)}>
+      <div className="space-y-4">
+        {element === "title" && <InputField translateRef={translate("title")} translateFrom={from} label={t("page_title")} placeholder={value.name} maxLength={120} value={page.title} onChange={(title) => set({ title })} />}
+        {element === "intro" && <TextArea translateRef={translate("intro")} translateFrom={from} label={t("page_intro")} rows={3} value={page.intro} onChange={(intro) => set({ intro })} />}
+        {element === "talk" && (
+          <>
+            <Icons page={page} onChange={set} />
+            <Captioned text={t("look_button")}>
+              <Segmented label={t("look_button")} value={page.button} onChange={(button) => set({ button })} options={["circle", "pill"].map((v) => ({ value: v, label: t(`button_${v}`) }))} />
+            </Captioned>
+            <InputField translateRef={translate("start_label")} translateFrom={from} label={t("look_start_label")} maxLength={60} value={page.start_label} onChange={(start_label) => set({ start_label })} />
+          </>
+        )}
+        <Button variant="primary" onClick={onClose}>
+          {t("done")}
+        </Button>
       </div>
-    </Captioned>
+    </Modal>
   );
 }
 
 export function LookEditor({ value, onChange, translate, from, limits }) {
   const t = useTexts();
-  const { Button, Card, InputField, Segmented, Switch, TextArea } = ui;
+  const { Segmented } = ui;
   const page = { ...LOOK, ...value.page };
   const [screen, setScreen] = useState("start");
-  const [selected, setSelected] = useState("talk");
+  const [open, setOpen] = useState("");
+  const dragged = useRef("");
   const order = orderOf(page);
-  // napisów nie ma przed rozmową, więc przesunięcie o jedno miejsce omija je, żeby było je widać w podglądzie
-  const seen = order.filter((k) => k === selected || k !== "captions" || screen !== "start");
-  const at = seen.indexOf(selected);
+  const hidden = page.hidden ?? [];
   const set = (patch) => onChange({ page: { ...page, ...patch } });
-  const hidden = (page.hidden ?? []).includes(selected);
-  const step = (by) => set({ order: moved(order, selected, seen[at + by], by > 0) });
-  const names = (prefix, keys) => keys.map((v) => ({ value: v, label: t(`${prefix}_${v}`) }));
+  const hide = (key) => set({ hidden: [...hidden.filter((k) => k !== key), key] });
+  /** Kładzie element na stronie, obok `target` albo na końcu. Ukryty wraca. */
+  const place = (key, target, after) => {
+    // napisów nie ma przed rozmową, więc od razu pokazujemy ekran, na którym je widać
+    if (key === "captions" && screen === "start") setScreen("talk");
+    set({ hidden: hidden.filter((k) => k !== key), ...(target ? { order: moved(order, key, target, after) } : {}) });
+  };
+  const step = (key, by) => {
+    const seen = order.filter((k) => !hidden.includes(k) && (k !== "captions" || screen !== "start"));
+    const target = seen[seen.indexOf(key) + by];
+    if (target) place(key, target, by > 0);
+  };
 
   return (
-    <div className="space-y-4">
-      <Captioned text={t("look_styles")}>
-        <div role="group" aria-label={t("look_styles")} className="flex flex-wrap gap-2">
-          {Object.entries(STYLES).map(([key, style]) => {
-            const dark = style.theme === "dark";
-            const on = Object.entries(style).every(([k, v]) => page[k] === v);
-            return (
-              <button key={key} type="button" aria-pressed={on} onClick={() => set(style)} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${on ? "border-accent bg-accent/10" : "border-border hover:bg-raised"}`}>
-                <span aria-hidden className="grid h-7 w-7 place-items-center rounded-md border border-border" style={{ background: dark ? "#10121a" : "#f8f9fa" }}>
-                  <span className="h-4 w-4 rounded-full" style={{ background: `rgb(${accentOf(style.accent, dark)})` }} />
-                </span>
-                {t(`style_${key}`)}
-              </button>
-            );
-          })}
+    <div className="space-y-3">
+      <Segmented label={t("look_screen")} value={screen} onChange={setScreen} options={SCREENS.map((v) => ({ value: v, label: t(`screen_${v}`) }))} />
+      {hidden.length > 0 && (
+        <div
+          role="group"
+          aria-label={t("look_hidden")}
+          className="flex flex-wrap items-center gap-2"
+          onDragOver={(e) => HIDEABLE.includes(dragged.current) && e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (HIDEABLE.includes(dragged.current)) hide(dragged.current);
+            dragged.current = "";
+          }}
+        >
+          <span className="text-sm text-muted">{t("look_hidden")}</span>
+          {hidden.map((key) => (
+            <button
+              key={key}
+              type="button"
+              draggable
+              onDragStart={(e) => {
+                dragged.current = key;
+                e.dataTransfer.setData("text/plain", key);
+              }}
+              onDragEnd={() => (dragged.current = "")}
+              onClick={() => place(key)}
+              aria-label={`${t("look_show")}: ${t(`block_${key}`)}`}
+              className="flex cursor-grab items-center gap-1 rounded-lg border border-dashed border-border px-2 py-1 text-sm hover:border-accent hover:text-accent"
+            >
+              <Plus size={14} aria-hidden />
+              {t(`block_${key}`)}
+            </button>
+          ))}
         </div>
-      </Captioned>
-
-      <Segmented label={t("look_screen")} value={screen} onChange={setScreen} options={names("screen", SCREENS)} />
+      )}
       <Preview
         value={{ ...value, page }}
         screen={screen}
-        selected={selected}
-        onSelect={setSelected}
-        onOrder={(next, key) => {
-          setSelected(key);
-          set({ order: next });
-        }}
+        dragged={dragged}
+        onOpen={setOpen}
+        onDrop={place}
+        onMove={step}
+        onHide={hide}
         days={value.limits.keep_days ?? limits.keep_days}
         minutes={value.limits.max_minutes ?? limits.max_minutes}
       />
-
-      <Card title={t("look_block")} info={t("look_block_info")} collapseKey="talker.form.look.block">
-        <div className="space-y-4">
-          <Segmented label={t("look_block")} value={selected} onChange={setSelected} options={names("block", BLOCKS)} />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={at === 0} onClick={() => step(-1)}>
-              <ArrowUp size={14} aria-hidden />
-              {t("look_up")}
-            </Button>
-            <Button disabled={at === seen.length - 1} onClick={() => step(1)}>
-              <ArrowDown size={14} aria-hidden />
-              {t("look_down")}
-            </Button>
-            {HIDEABLE.includes(selected) && (
-              <Switch label={t("look_visible")} checked={!hidden} onChange={(on) => set({ hidden: on ? page.hidden.filter((k) => k !== selected) : [...page.hidden, selected] })} />
-            )}
-          </div>
-          {selected === "title" && <InputField translateRef={translate("title")} translateFrom={from} label={t("page_title")} placeholder={value.name} maxLength={120} value={page.title} onChange={(title) => set({ title })} />}
-          {selected === "intro" && <TextArea translateRef={translate("intro")} translateFrom={from} label={t("page_intro")} rows={3} value={page.intro} onChange={(intro) => set({ intro })} />}
-          {selected === "talk" && (
-            <>
-              <Icons page={page} onChange={set} />
-              <Captioned text={t("look_button")}>
-                <Segmented label={t("look_button")} value={page.button} onChange={(button) => set({ button })} options={names("button", ["circle", "pill"])} />
-              </Captioned>
-              <InputField translateRef={translate("start_label")} translateFrom={from} label={t("look_start_label")} maxLength={60} value={page.start_label} onChange={(start_label) => set({ start_label })} />
-            </>
-          )}
-        </div>
-      </Card>
-
-      <Card title={t("look_colors")} collapseKey="talker.form.look.colors">
-        <div className="space-y-4">
-          <Colors page={page} onChange={set} />
-          <Captioned text={t("look_theme")}>
-            <Segmented label={t("look_theme")} value={page.theme} onChange={(theme) => set({ theme })} options={names("theme", ["auto", "light", "dark"])} />
-          </Captioned>
-          <Captioned text={t("look_background")}>
-            <Segmented label={t("look_background")} value={page.background} onChange={(background) => set({ background })} options={names("background", ["plain", "soft", "gradient", "glow"])} />
-          </Captioned>
-        </div>
-      </Card>
+      {open && <ElementModal element={open} value={value} page={page} set={set} translate={translate} from={from} onClose={() => setOpen("")} />}
     </div>
   );
 }

@@ -4,7 +4,7 @@
  * `textContent`. Rozmowa na zmianę: słuchanie w przeglądarce, rozpoznawanie, reżyser i głos na serwerze.
  */
 import { createListener, createResampler, encodeWav } from "./audio";
-import { ICONS, LOOK, paint, visibleBlocks } from "./look";
+import { ICONS, LOOK, visibleBlocks } from "./look";
 import { CSS } from "./style";
 import { TEXTS } from "./texts";
 
@@ -90,7 +90,10 @@ export function mount(element, { api, token, locale, embedded = false, session =
   /** Elementy strony w kolejności autora, bez ukrytych i pustych. */
   const arranged = (parts) => {
     const all = { title: heading(), intro: info.intro ? el("p", { class: "tk-intro" }, info.intro) : null, ...parts };
-    return visibleBlocks(look()).map((key) => all[key] && (preview ? preview.block(key, all[key]) : all[key]));
+    if (!preview) return visibleBlocks(look()).map((key) => all[key]);
+    // w podglądzie pusty element ma opis zamiast treści
+    const shown = (key) => all[key] ?? (key in parts || key === "intro" ? preview.empty?.[key] && el("p", { class: "tk-card tk-muted" }, preview.empty[key]) : null);
+    return visibleBlocks(look()).map((key) => shown(key) && preview.block(key, shown(key)));
   };
   const alert = (text) => el("p", { class: "tk-alert", role: "alert" }, text);
   const show = (value, { type, labels }) => {
@@ -556,7 +559,6 @@ export function mount(element, { api, token, locale, embedded = false, session =
         info = await json("");
       }
       content.lang = info.language;
-      paint(root, look());
       if (info.needs_guest) return gate(typeof problem === "string" ? problem : "");
       if (!info.available) return message(t("unavailable"));
       intro();
@@ -573,7 +575,6 @@ export function mount(element, { api, token, locale, embedded = false, session =
     info = preview.info;
     texts = TEXTS[info.language] ?? texts;
     content.lang = info.language;
-    paint(root, look());
     if (preview.screen === "start") intro();
     else {
       const shown = view();

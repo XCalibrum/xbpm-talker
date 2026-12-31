@@ -67,9 +67,23 @@ class Store:
             db.close()
 
     @staticmethod
+    def _current(data: dict[str, Any]) -> dict[str, Any]:
+        """Zapis sprzed zmian: czekanie i komunikat były wspólne dla procesów, a strona miała własne kolory."""
+        timeout = data.pop("lookup_timeout", None)
+        fallback = data.pop("lookup_fallback", None)
+        for process in data.get("processes") or []:
+            if timeout is not None:
+                process.setdefault("timeout", timeout)
+            if fallback:
+                process.setdefault("fallback", fallback)
+        for gone in ("accent", "theme", "background"):
+            (data.get("page") or {}).pop(gone, None)
+        return data
+
+    @staticmethod
     def _row(row: sqlite3.Row) -> dict[str, Any]:
         return {
-            **json.loads(row["data"]),
+            **Store._current(json.loads(row["data"])),
             "id": row["id"],
             "owner_id": row["owner_id"],
             "visibility": row["visibility"],
