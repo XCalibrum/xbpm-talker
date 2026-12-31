@@ -131,6 +131,10 @@ def create_router(host: Any) -> APIRouter:
         data["processes"] = await checked_processes(s, actor, owner_id, body, before)
         return data
 
+    async def pages_with(s: AsyncSession, ident: str, actor: Any = None) -> list[dict[str, str]]:
+        """Strony XBPM z tą rozmową. Starszy XBPM nie ma klocków dodatków."""
+        return await host.pages_with(s, "conversation", ident, actor) if hasattr(host, "pages_with") else []
+
     # ------------------------------------------------------------ rozmowy
 
     @router.get("/conversations")
@@ -168,8 +172,8 @@ def create_router(host: Any) -> APIRouter:
         return public(actor, view(actor, ident))
 
     @router.get("/conversations/{ident}")
-    async def detail(ident: str, actor: Any = viewer) -> dict[str, Any]:
-        return public(actor, view(actor, ident))
+    async def detail(ident: str, actor: Any = viewer, s: AsyncSession = session) -> dict[str, Any]:
+        return {**public(actor, view(actor, ident)), "pages": await pages_with(s, ident, actor)}
 
     @router.put("/conversations/{ident}")
     async def change(
@@ -196,6 +200,8 @@ def create_router(host: Any) -> APIRouter:
     @router.delete("/conversations/{ident}", status_code=204)
     async def delete(ident: str, actor: Any = author, s: AsyncSession = session) -> None:
         row = edit(actor, ident)
+        if await pages_with(s, ident):
+            raise host.error("Ta rozmowa jest na stronie XBPM. Najpierw usuń ją ze strony.", 409)
         host.record_audit(s, "conversation_delete", ident, {"name": row["name"]}, actor_id=actor.user_id)
         if hasattr(host, "guest_forget"):
             await host.guest_forget(s, ident)
@@ -417,6 +423,42 @@ def create_router(host: Any) -> APIRouter:
         row = store.conversation(ident)
         return row["owner_id"] if row else None
 
+    # klocek „Rozmowa z agentem” na stronach XBPM: pokazać można rozmowę, którą się zmienia, bo to jak włączenie linku
+
+    async def block_choices(
+        _s: AsyncSession, actor: Any, *, q: str, ids: list[str], limit: int, offset: int
+    ) -> dict[str, Any]:
+        needle = q.strip().casefold()
+        found = [
+            {"id": r["id"], "name": r["name"]}
+            for r in store.conversations()
+            if (r["id"] in ids if ids else needle in r["name"].casefold()) and may_show(actor, r)
+        ]
+        return {"items": found[offset : offset + limit], "total": len(found)}
+
+    def may_show(actor: Any, row: dict[str, Any]) -> bool:
+        return bool(actor.can("talker.manage") and host.can_edit(actor, row["owner_id"]))
+
+    async def block_allowed(_s: AsyncSession, actor: Any, ident: str) -> bool:
+        row = store.conversation(ident)
+        return row is not None and may_show(actor, row)
+
+    async def block_open(_s: AsyncSession, ident: str) -> str | None:
+        if store.conversation(ident) is None:
+            return None
+        token = secrets.token_urlsafe(24)
+        store.add_ticket(ident, token)
+        return token
+
+    router.page_blocks = {  # type: ignore[attr-defined]
+        "conversation": {
+            "label": {"pl": "Rozmowa z agentem", "en": "Conversation with an agent"},
+            "hint": {"pl": "rozmowa głosowa z Talkera", "en": "voice conversation from Talker"},
+            "choices": block_choices,
+            "allowed": block_allowed,
+            "open": block_open,
+        }
+    }
     router.field_owners = field_owners  # type: ignore[attr-defined]
     router.public_external = public_external  # type: ignore[attr-defined]
     router.guest_subjects = guest_subjects  # type: ignore[attr-defined]

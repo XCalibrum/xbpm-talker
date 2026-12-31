@@ -12,6 +12,9 @@ Dodatek do XBPM: rozmowy głosowe z agentem. W budowie.
 - Strona rozmowy z linku: zgoda, formularz tylko do odczytu, napisy na żywo, rozmowa na zmianę z możliwością
   przerwania agentowi, koniec w każdej chwili. Dostęp: bez logowania, tylko zalogowani albo gość z kodem (goście
   XBPM), na życzenie także z zewnątrz przez most XBPM.
+- Wygląd strony układa się w podglądzie: przeciąganie elementów, gotowe style, własny kolor, tło, motyw, ikona albo
+  obrazek agenta i napis przycisku. Informacja o AI i zgoda są zawsze widoczne.
+- Klocek „Rozmowa z agentem” w edytorze stron XBPM (wymaga modułu `addons` 0.16.0).
 - Gość dostaje swój język przeglądarki (polski albo angielski), w zapasie język rozmowy.
 - Teksty autora (tytuł, opis, powitanie, cel, zakazy, styl, nazwy i wskazówki pól, opcje, komunikat zastępczy) mają
   wersje językowe jak w formularzach XBPM: ikona tłumaczeń przy polu, po dodaniu rozmowy. Bez tłumaczenia gość dostaje
@@ -29,7 +32,7 @@ Dodatek do XBPM: rozmowy głosowe z agentem. W budowie.
 
 Agent XBPM w trybie przewodnika (albo ze skillem z zakresem procesów lub usług wyzwalających) utworzy i zmieni rozmowę
 z opisu słowami oraz doda wyzwalacz „Rozmowa”. Link dla gościa, dostęp i procesy w trakcie ustawia człowiek, a
-rozmowy z włączonym linkiem agent nie zmienia.
+rozmowy z włączonym linkiem albo na stronie XBPM agent nie zmienia.
 
 ## Po rozmowie
 

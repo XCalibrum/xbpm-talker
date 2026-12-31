@@ -3,6 +3,7 @@
 import { api, humanMessage, ui } from "@xbpm/sdk";
 import { Copy, ExternalLink, Link2, Trash2, Users } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Captioned } from "./common";
 import { useTexts } from "./texts";
 
@@ -68,6 +69,20 @@ export function LinkCard({ id, value, onChange, guests, onGuests, busy: saving }
             <p role="status" className="text-sm text-success">
               {t("link_copied")}
             </p>
+          )}
+          {value.pages?.length > 0 && (
+            <div className="text-sm">
+              <p className="text-muted">{t("on_pages")}</p>
+              <ul>
+                {value.pages.map((p) => (
+                  <li key={p.id}>
+                    <Link to={`/config/pages/${p.id}`} className="link">
+                      {p.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           <div className="flex flex-wrap gap-2">
             {url && (

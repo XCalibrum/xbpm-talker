@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -15,6 +15,14 @@ from talker_addon.speech import DEFAULT_VOICE, VOICES
 Mode = Literal["local", "openai"]
 FieldType = Literal["text", "number", "date", "time", "boolean", "choice", "amount", "phone", "email"]
 ACCENTS = ("indigo", "blue", "green", "orange", "rose", "slate")
+#: elementy strony rozmowy, te same co w ``web-src/public/look.js``
+BLOCKS = ("title", "intro", "talk", "captions", "fields")
+Block = Literal["title", "intro", "talk", "captions", "fields"]
+ICONS = (
+    "mic", "phone", "headphones", "message", "wave", "sparkles", "bot", "smile", "heart", "calendar", "cart", "help"
+)  # fmt: skip
+#: własny obrazek agenta: mały, tylko rastrowy (SVG mógłby nieść skrypt)
+IMAGE = r"^(data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2})?$"
 
 
 class _Body(BaseModel):
@@ -63,7 +71,26 @@ class Page(_Body):
 
     title: str = Field("", max_length=120)
     intro: str = Field("", max_length=4000)
-    accent: Literal["indigo", "blue", "green", "orange", "rose", "slate"] = "indigo"
+    #: nazwa z ``ACCENTS`` albo ``#rrggbb``
+    accent: str = Field("indigo", pattern=rf"^({'|'.join(ACCENTS)}|#[0-9a-fA-F]{{6}})$")
+    theme: Literal["auto", "light", "dark"] = "auto"
+    background: Literal["plain", "soft", "gradient", "glow"] = "plain"
+    icon: str = Field("mic", pattern=rf"^({'|'.join(ICONS)})$")
+    image: str = Field("", max_length=200_000, pattern=IMAGE)
+    button: Literal["circle", "pill"] = "circle"
+    start_label: str = Field("", max_length=60)
+    order: list[Block] = Field(default_factory=lambda: list(BLOCKS), max_length=10)
+    #: zgody i przycisku startu (``talk``) ani tytułu nie da się ukryć
+    hidden: list[Literal["intro", "captions", "fields"]] = Field(default_factory=list, max_length=3)
+
+    @field_validator("order")
+    @classmethod
+    def _order(cls, value: list[Block]) -> list[Block]:
+        return list(dict.fromkeys([*value, *BLOCKS]))
+
+    def look(self) -> dict[str, Any]:
+        """To, co dostaje strona gościa (tytuł i opis idą osobno)."""
+        return self.model_dump(exclude={"title", "intro"})
 
 
 class ProcessRef(_Body):

@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Captioned, HOME, Preview, Spoken, useLoad } from "./common";
 import { LinkCard } from "./link";
+import { LookEditor } from "./look";
+import { LOOK } from "./public/look";
 import { Processes } from "./processes";
 import { useTexts } from "./texts";
 
@@ -13,7 +15,7 @@ const TYPES = ["text", "number", "amount", "date", "time", "phone", "email", "bo
 const LIMITS = ["max_minutes", "max_parallel", "starts_per_hour", "minutes_per_day", "keep_days"];
 const EMPTY = {
   name: "", goal: "", fields: [], forbidden: "", greeting: "", language: "pl", mode: "", voice: "", access: "link", external: false,
-  openai_voice: "", speed: 1, style: "", page: { title: "", intro: "", accent: "indigo" }, processes: [],
+  openai_voice: "", speed: 1, style: "", page: { title: "", intro: "", ...LOOK }, processes: [],
   lookup_timeout: 45, lookup_fallback: "",
   limits: Object.fromEntries(LIMITS.map((k) => [k, null])),
 };
@@ -137,12 +139,14 @@ export function ConversationEditor() {
       (c) =>
         setValue({
           ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, c[k]])),
+          page: { ...EMPTY.page, ...c.page },
           fields: c.fields.map(withRow),
           processes: c.processes.map(withLines),
           can_edit: c.can_edit,
           option_keys: c.option_keys ?? {},
           has_link: c.has_link,
           link_in_mail: c.link_in_mail,
+          pages: c.pages ?? [],
           problems: c.problems ?? [],
         }),
       (e) => setError(humanMessage(e)),
@@ -152,7 +156,6 @@ export function ConversationEditor() {
   if (!value || !options) return error || optionsError ? <ui.Alert>{error || optionsError}</ui.Alert> : <ProgressIndicator active />;
 
   const set = (patch) => setValue((v) => ({ ...v, ...patch }));
-  const page = (patch) => set({ page: { ...value.page, ...patch } });
   const english = value.language === "en";
   // głosy Pipera są tylko polskie
   const voices = options.voices.filter((v) => !english || !v.id.startsWith("piper:"));
@@ -165,7 +168,7 @@ export function ConversationEditor() {
     setBusy(true);
     setError(null);
     try {
-      const { can_edit: _can, option_keys: _keys, has_link: _link, link_in_mail: _mail, problems: _problems, ...rest } = value;
+      const { can_edit: _can, option_keys: _keys, has_link: _link, link_in_mail: _mail, problems: _problems, pages: _pages, ...rest } = value;
       const made = await api(conversationId ? `/x/talker/conversations/${conversationId}` : "/x/talker/conversations", { method: conversationId ? "PUT" : "POST", body: body(rest) });
       if (guests !== true) return navigate(HOME, { replace: true });
       navigate(`${HOME}/${made.id}`, { replace: true });
@@ -254,13 +257,7 @@ export function ConversationEditor() {
       </Card>
 
       <Card title={t("page")} collapseKey="talker.form.page">
-        <div className="space-y-4">
-          <InputField translateRef={translate("title")} translateFrom={from} label={t("page_title")} maxLength={120} value={value.page.title} onChange={(title) => page({ title })} />
-          <TextArea translateRef={translate("intro")} translateFrom={from} label={t("page_intro")} rows={3} value={value.page.intro} onChange={(intro) => page({ intro })} />
-          <Captioned text={t("accent")}>
-<Segmented label={t("accent")} value={value.page.accent} onChange={(accent) => page({ accent })} options={options.accents.map((a) => ({ value: a, label: t(`accent_${a}`) }))} />
-</Captioned>
-        </div>
+        <LookEditor value={value} onChange={set} translate={translate} from={from} limits={options.limits} />
       </Card>
 
       <Card title={t("link")} info={t("link_info")} collapseKey="talker.form.link">

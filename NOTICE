@@ -3,7 +3,7 @@ Copyright 2026 Calibrum Sp. z o.o.
 
 Licensed under the Apache License, Version 2.0.
 
-web/index.js contains icons from Lucide (https://lucide.dev), ISC License,
+web/index.js and web/public.js contain icons from Lucide (https://lucide.dev), ISC License,
 Copyright (c) Lucide Contributors.
 
 The package contains no speech models and no third-party speech libraries. They are downloaded on request to the

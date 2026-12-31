@@ -25,6 +25,7 @@ def texts(conversation: dict[str, Any]) -> dict[str, tuple[str, int]]:
         "name": (conversation["name"], 100),
         "title": (page["title"], 120),
         "intro": (page["intro"], 4000),
+        "start_label": (page.get("start_label", ""), 60),
         "greeting": (conversation["greeting"], 600),
         "goal": (conversation["goal"], 4000),
         "forbidden": (conversation["forbidden"], 4000),
@@ -70,6 +71,7 @@ def localized(conversation: dict[str, Any], translated: dict[str, str]) -> dict[
     else:
         page["title"] = ready.get("name", "")
     page["intro"] = ready.get("intro", page["intro"])
+    page["start_label"] = ready.get("start_label", page.get("start_label", ""))
     for key in ("greeting", "goal", "forbidden", "style"):
         result[key] = ready.get(key, result[key])
     result["lookup_fallback"] = ready.get("fallback", result.get("lookup_fallback", ""))

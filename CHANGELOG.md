@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (2026-12-31)
+
+- Wygląd strony rozmowy układa się w podglądzie prawdziwej strony (przed, w trakcie, po): przeciąganie elementów,
+  ukrywanie opisu, napisów i ustaleń, gotowe style, własny kolor, motyw, tło, ikona albo obrazek agenta, przycisk
+  startu w kształcie koła albo z napisem. Informacja o AI i zgoda są zawsze widoczne.
+- Klocek „Rozmowa z agentem” w edytorze stron XBPM (moduł `addons` 0.16.0). Działa także przy wyłączonym linku.
+  Rozmowy, która jest na stronie, nie da się usunąć ani zmienić agentem.
+- Nowy wygląd strony rozmowy: większy przycisk, animacja mówienia i słuchania, czytelność własnego koloru pilnowana
+  automatycznie.
+
 ## 0.2.0 (2026-12-31)
 
 - Własne uprawnienia: `talker.view` (menu, rozmowy, dziennik) i `talker.manage` (tworzenie i zmiany). Zastępują

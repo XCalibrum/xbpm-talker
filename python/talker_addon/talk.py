@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from talker_addon import director, guard, languages
 from talker_addon import lookup as lookups
-from talker_addon.model import Settings
+from talker_addon.model import Page, Settings
 from talker_addon.sentences import sentences
 from talker_addon.speech import DEFAULT_VOICE, MAX_HEAR_BYTES, Speech
 from talker_addon.store import Store
@@ -166,7 +166,7 @@ class Talk:
                 "needs_guest": True,
                 "language": language,
                 "title": page["title"] or conversation["name"],
-                "accent": page["accent"],
+                "look": Page.model_validate(page).look(),
                 "can_send": conversation.get("can_send", False),
             }
         limits = self.limits(conversation)
@@ -177,7 +177,7 @@ class Talk:
             **({"guest": {"email": visitor["email"]}} if visitor else {}),
             "title": page["title"] or conversation["name"],
             "intro": page["intro"],
-            "accent": page["accent"],
+            "look": Page.model_validate(page).look(),
             "fields": [
                 {k: f[k] for k in ("key", "name", "type", "required", "labels") if k in f}
                 for f in conversation["fields"]

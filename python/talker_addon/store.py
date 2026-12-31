@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data
 CREATE TABLE IF NOT EXISTS links (
     conversation_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created REAL NOT NULL,
     token_sealed TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS tickets (token_hash TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
     key_hash TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, address TEXT NOT NULL, started REAL NOT NULL,
     seen REAL NOT NULL, ended REAL, data TEXT NOT NULL);
@@ -35,6 +36,8 @@ CREATE TABLE IF NOT EXISTS delivered (source TEXT NOT NULL, key_hash TEXT NOT NU
 
 #: rozmowa bez znaku życia tyle sekund nie zajmuje już miejsca w limicie rozmów naraz
 IDLE_SECONDS = 180
+#: jak długo działa wejście ze strony XBPM (otwarta karta), potem wystarczy odświeżyć stronę
+TICKET_SECONDS = 12 * 3600
 #: po tylu sekundach ciszy uznajemy rozmowę za porzuconą (zamknięta strona, brak sieci) i ją zamykamy
 ABANDONED_SECONDS = 600
 
@@ -108,6 +111,7 @@ class Store:
         with self._db() as db:
             db.execute("DELETE FROM conversations WHERE id = ?", (ident,))
             db.execute("DELETE FROM links WHERE conversation_id = ?", (ident,))
+            db.execute("DELETE FROM tickets WHERE conversation_id = ?", (ident,))
             self._drop_sessions(db, "conversation_id = ?", (ident,))
 
     # ------------------------------------------------------------ linki
@@ -146,10 +150,18 @@ class Store:
     def by_token(self, token: str) -> dict[str, Any] | None:
         with self._db() as db:
             row = db.execute(
-                "SELECT c.* FROM links l JOIN conversations c ON c.id = l.conversation_id WHERE l.token_hash = ?",
-                (digest(token),),
+                "SELECT c.* FROM conversations c WHERE c.id = (SELECT conversation_id FROM links WHERE token_hash = ? "
+                "UNION SELECT conversation_id FROM tickets WHERE token_hash = ? AND expires > ?)",
+                (digest(token), digest(token), time.time()),
             ).fetchone()
         return self._row(row) if row else None
+
+    def add_ticket(self, ident: str, token: str) -> None:
+        """Wejście dla jednego otwarcia strony XBPM z tą rozmową. Link rozmowy może być wyłączony."""
+        now = time.time()
+        with self._db() as db:
+            db.execute("DELETE FROM tickets WHERE expires < ?", (now,))
+            db.execute("INSERT INTO tickets VALUES (?, ?, ?)", (digest(token), ident, now + TICKET_SECONDS))
 
     # ------------------------------------------------------------ rozmowy gości
     # Stan trwającej rozmowy jest w bazie, więc oba węzły XBPM widzą to samo. Dźwięku nie zapisujemy.

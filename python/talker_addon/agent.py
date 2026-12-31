@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from talker_addon.journal import EVENT, Journal, TriggerIn
 from talker_addon.languages import texts
-from talker_addon.model import ConversationIn
+from talker_addon.model import BLOCKS, ICONS, ConversationIn
 from talker_addon.store import Store
 
 #: to, co agent może ustawić w rozmowie
@@ -46,7 +46,18 @@ _PROPERTIES: dict[str, Any] = {
     "style": {"type": "string"},
     "page": {
         "type": "object",
-        "properties": {"title": {"type": "string"}, "intro": {"type": "string"}},
+        "properties": {
+            "title": {"type": "string"},
+            "intro": {"type": "string"},
+            "accent": {"type": "string", "description": "kolor #rrggbb"},
+            "theme": {"type": "string", "enum": ["auto", "light", "dark"]},
+            "background": {"type": "string", "enum": ["plain", "soft", "gradient", "glow"]},
+            "icon": {"type": "string", "enum": list(ICONS)},
+            "button": {"type": "string", "enum": ["circle", "pill"], "description": "pill = przycisk z napisem"},
+            "start_label": {"type": "string", "description": "napis przycisku startu"},
+            "order": {"type": "array", "items": {"type": "string", "enum": list(BLOCKS)}},
+            "hidden": {"type": "array", "items": {"type": "string", "enum": ["intro", "captions", "fields"]}},
+        },
         "additionalProperties": False,
     },
 }
@@ -69,11 +80,13 @@ def agent_tools(host: Any, store: Store, journal: Journal) -> dict[str, Any]:
             found = "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()[:5])
             raise host.error(f"Zły opis rozmowy. {found}") from None
 
-    def draft(call: Any, ident: str) -> dict[str, Any]:
+    async def draft(call: Any, ident: str) -> dict[str, Any]:
         """Rozmowa, którą ta osoba zmienia i której nikt z zewnątrz jeszcze nie otworzy."""
         row = journal.editable(call.actor, ident)
         if store.has_link(ident):
             raise host.error("Rozmowa ma włączony link dla gości. Człowiek najpierw wyłącza link.", 409)
+        if hasattr(host, "pages_with") and await host.pages_with(call.session, "conversation", ident):
+            raise host.error("Rozmowa jest na stronie XBPM. Człowiek najpierw usuwa ją ze strony.", 409)
         return row
 
     async def conversations(call: Any, args: dict[str, Any]) -> dict[str, Any]:
@@ -88,7 +101,10 @@ def agent_tools(host: Any, store: Store, journal: Journal) -> dict[str, Any]:
 
     async def get(call: Any, args: dict[str, Any]) -> dict[str, Any]:
         row = journal.editable(call.actor, str(args.get("id") or ""))
-        return {"id": row["id"], "has_link": store.has_link(row["id"]), **{k: row.get(k) for k in EDITABLE}}
+        found = {k: row.get(k) for k in EDITABLE}
+        # obrazek to dziesiątki tysięcy znaków, agentowi wystarczy wiedzieć, że jest
+        found["page"] = {**(row.get("page") or {}), "image": bool((row.get("page") or {}).get("image"))}
+        return {"id": row["id"], "has_link": store.has_link(row["id"]), **found}
 
     async def create(call: Any, args: dict[str, Any]) -> dict[str, Any]:
         trusted(call)
@@ -99,7 +115,7 @@ def agent_tools(host: Any, store: Store, journal: Journal) -> dict[str, Any]:
     async def update(call: Any, args: dict[str, Any]) -> dict[str, Any]:
         trusted(call)
         ident = str(args["id"])
-        row = draft(call, ident)
+        row = await draft(call, ident)
         before = {k: row[k] for k in ConversationIn.model_fields if k in row}
         changes = {k: v for k, v in args.items() if k in EDITABLE}
         if "fields" in changes:  # to samo pole zachowuje klucz, po nim proces dostaje wartość
@@ -117,7 +133,7 @@ def agent_tools(host: Any, store: Store, journal: Journal) -> dict[str, Any]:
     async def delete(call: Any, args: dict[str, Any]) -> dict[str, Any]:
         trusted(call)
         ident = str(args["id"])
-        draft(call, ident)
+        await draft(call, ident)
         if hasattr(host, "guest_forget"):
             await host.guest_forget(call.session, ident)
         if hasattr(host, "forget_field_values"):

@@ -4,13 +4,11 @@
  * `textContent`. Rozmowa na zmianę: słuchanie w przeglądarce, rozpoznawanie, reżyser i głos na serwerze.
  */
 import { createListener, createResampler, encodeWav } from "./audio";
-import { ACCENTS, CSS } from "./style";
+import { ICONS, LOOK, paint, visibleBlocks } from "./look";
+import { CSS } from "./style";
 import { TEXTS } from "./texts";
 
 const IDLE_END_MS = 90_000;
-const MIC_ICON =
-  "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3";
-
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -23,13 +21,15 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function micIcon(size) {
+/** Twarz agenta: obrazek autora albo ikona. */
+function face(look, size) {
+  if (look.image) return el("img", { class: "tk-face", src: look.image, alt: "" });
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
-  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "aria-hidden": "true" }))
+  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }))
     svg.setAttribute(k, v);
   const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", MIC_ICON);
+  path.setAttribute("d", ICONS[look.icon] ?? ICONS.mic);
   svg.append(path);
   return svg;
 }
@@ -41,11 +41,16 @@ class HttpError extends Error {
   }
 }
 
-export function mount(element, { api, token, locale }) {
+/**
+ * `embedded`: strona rozmowy jako element innej strony (tło tylko pod nią). `session`: stały klucz sesji gościa, gdy
+ * token zmienia się przy każdym otwarciu. `preview`: podgląd w edytorze, bez serwera i mikrofonu, patrz `preview.js`.
+ */
+export function mount(element, { api, token, locale, embedded = false, session = "", preview = null }) {
   let texts = TEXTS[String(locale).startsWith("pl") ? "pl" : "en"];
   const t = (key, values = {}) => Object.entries(values).reduce((s, [k, v]) => s.replace(`{${k}}`, v), texts[key]);
-  const content = el("div", { class: "tk" });
-  element.append(el("style", {}, CSS), content);
+  const content = el("div", { class: "tk-body" });
+  const root = el("div", { class: "tk", "data-embedded": embedded || Boolean(preview) }, el("div", { class: "tk-back" }), content);
+  element.append(el("style", {}, CSS), root);
 
   // dla zalogowanych te same trasy, token w nagłówku
   let base = api;
@@ -55,7 +60,7 @@ export function mount(element, { api, token, locale }) {
   let gone = false;
 
   // sesja gościa tylko w tej karcie przeglądarki, jak w formularzach XBPM
-  const sessionKey = `xbpm.guest.${token}`;
+  const sessionKey = `xbpm.guest.${session || token}`;
   const guestSession = () => sessionStorage.getItem(sessionKey);
 
   const request = async (path, { body, raw, extra, keepalive } = {}) => {
@@ -80,7 +85,13 @@ export function mount(element, { api, token, locale }) {
 
   // replaceChildren wypisuje brakujący element jako tekst „undefined"
   const screen = (...children) => content.replaceChildren(...children.filter(Boolean));
-  const header = () => el("div", {}, el("h1", {}, info.title), info.intro && el("p", { class: "tk-intro" }, info.intro));
+  const look = () => ({ ...LOOK, ...info?.look });
+  const heading = () => el("h1", {}, info.title);
+  /** Elementy strony w kolejności autora, bez ukrytych i pustych. */
+  const arranged = (parts) => {
+    const all = { title: heading(), intro: info.intro ? el("p", { class: "tk-intro" }, info.intro) : null, ...parts };
+    return visibleBlocks(look()).map((key) => all[key] && (preview ? preview.block(key, all[key]) : all[key]));
+  };
   const alert = (text) => el("p", { class: "tk-alert", role: "alert" }, text);
   const show = (value, { type, labels }) => {
     if (value === undefined || value === null || value === "") return null;
@@ -120,21 +131,22 @@ export function mount(element, { api, token, locale }) {
   // ------------------------------------------------------------ ekrany
 
   function intro(problem = "") {
-    const start = el("button", { type: "button", class: "tk-start", disabled: true, "aria-label": t("start"), title: t("start"), onclick: () => begin() }, micIcon(40));
+    const pill = look().button === "pill";
+    const label = look().start_label || t("start");
+    const start = el("button", { type: "button", class: "tk-start", disabled: !preview, "data-shape": look().button, "aria-label": label, title: label, onclick: () => !preview && begin() }, face(look(), pill ? 24 : 44), pill && el("span", {}, label));
     const consent = el("input", { type: "checkbox", onchange: (e) => (start.disabled = !e.target.checked) });
     screen(
-      header(),
       problem && alert(problem),
-      el(
+      ...arranged({ fields: form({})?.node, talk: el(
         "section",
         { class: "tk-card tk-center" },
         el("p", {}, el("strong", {}, t("notice"))),
         el("p", { class: "tk-muted" }, t("data", { days: info.keep_days })),
         el("label", { class: "tk-consent" }, consent, el("span", {}, t("consent"))),
         start,
+        !pill && look().start_label && el("p", { class: "tk-label", "aria-hidden": "true" }, look().start_label),
         el("p", { class: "tk-muted" }, t("minutes", { minutes: Math.round(info.max_seconds / 60) })),
-      ),
-      form({})?.node,
+      ) }),
       info.guest && el("p", { class: "tk-muted" }, t("signed_in", { email: info.guest.email }), " ", el("button", { type: "button", onclick: signOut }, t("sign_out"))),
     );
   }
@@ -202,7 +214,7 @@ export function mount(element, { api, token, locale }) {
   }
 
   function message(text, ...more) {
-    screen(info ? header() : null, alert(text), ...more);
+    screen(info ? heading() : null, alert(text), ...more);
   }
 
   // ------------------------------------------------------------ rozmowa
@@ -217,7 +229,7 @@ export function mount(element, { api, token, locale }) {
   }
 
   function view() {
-    const orb = el("div", { class: "tk-orb", "data-state": "connecting", "aria-hidden": "true" }, micIcon(32));
+    const orb = el("div", { class: "tk-orb", "data-state": "connecting", "aria-hidden": "true" }, face(look(), 40));
     const state = el("p", { class: "tk-state", role: "status" }, t("connecting"));
     const note = el("p", { class: "tk-muted", role: "status" });
     const controls = el("div", { class: "tk-center" });
@@ -226,12 +238,13 @@ export function mount(element, { api, token, locale }) {
     const stop = el("button", { type: "button", onclick: () => finish("guest") }, t("end"));
     controls.append(stop);
     screen(
-      header(),
-      el("section", { class: "tk-card tk-center" }, orb, state, note, controls),
-      el("section", { class: "tk-card", "aria-label": t("captions") }, el("h2", {}, t("captions")), log),
-      fields?.node,
+      ...arranged({
+        talk: el("section", { class: "tk-card tk-center" }, orb, state, note, controls),
+        captions: el("section", { class: "tk-card", "aria-label": t("captions") }, el("h2", {}, t("captions")), log),
+        fields: fields?.node,
+      }),
     );
-    stop.focus();
+    if (!preview) stop.focus();
     return {
       controls,
       stop,
@@ -529,8 +542,6 @@ export function mount(element, { api, token, locale }) {
 
   const leave = () => talk && finish("guest");
   const escape = (e) => e.key === "Escape" && talk && finish("guest");
-  window.addEventListener("pagehide", leave);
-  window.addEventListener("keydown", escape);
 
   // ------------------------------------------------------------ start strony
 
@@ -545,8 +556,7 @@ export function mount(element, { api, token, locale }) {
         info = await json("");
       }
       content.lang = info.language;
-      const [light, dark] = ACCENTS[info.accent] ?? ACCENTS.indigo;
-      content.style.setProperty("--a", document.documentElement.classList.contains("dark") ? dark : light);
+      paint(root, look());
       if (info.needs_guest) return gate(typeof problem === "string" ? problem : "");
       if (!info.available) return message(t("unavailable"));
       intro();
@@ -559,6 +569,25 @@ export function mount(element, { api, token, locale }) {
       );
     }
   }
+  if (preview) {
+    info = preview.info;
+    texts = TEXTS[info.language] ?? texts;
+    content.lang = info.language;
+    paint(root, look());
+    if (preview.screen === "start") intro();
+    else {
+      const shown = view();
+      const ended = preview.screen === "end";
+      shown.state(ended ? "ended" : "speaking");
+      shown.note(ended ? t("end_done") : "");
+      if (ended) shown.controls.replaceChildren(el("button", { type: "button" }, t("again")));
+      for (const [who, text] of preview.captions) shown.caption(who, text);
+      shown.values(preview.values);
+    }
+    return () => element.replaceChildren();
+  }
+  window.addEventListener("pagehide", leave);
+  window.addEventListener("keydown", escape);
   void load();
 
   return () => {
