@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Edytor rozmowy: podwidok ze zwijanymi sekcjami. */
-import { api, humanMessage, ui } from "@xbpm/sdk";
+import { api, humanMessage, ui, useCurrentUser } from "@xbpm/sdk";
 import { History } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { Captioned, HOME, Preview, Spoken, useLoad } from "./common";
 import { Fields, withRow } from "./fields";
 import { TextList } from "./lists";
@@ -42,6 +42,8 @@ export function ConversationEditor() {
   const t = useTexts();
   const navigate = useNavigate();
   const { conversationId } = useParams();
+  // zmiany serwer przyjmuje tylko z uprawnieniem, sama własność rozmowy nie wystarcza
+  const author = useCurrentUser().can("talker.manage");
   const { Card, ChoiceField, FormPage, InputField, LinkButton, Page, ProgressIndicator, Segmented, TextArea } = ui;
   const { data: options, error: optionsError } = useLoad("/x/talker/options");
   const [value, setValue] = useState(null);
@@ -98,10 +100,22 @@ export function ConversationEditor() {
   const translate = (key) => (conversationId && options.translations ? `x.talker:${conversationId}:${key}` : undefined);
   const from = value.language;
 
-  // ktoś, komu rozmowę tylko udostępniono
-  if (value.can_edit === false)
+  if (!conversationId && !author) return <Navigate to={HOME} replace />;
+  // ktoś, komu rozmowę tylko udostępniono, albo bez prawa do zmiany rozmów
+  if (conversationId && (value.can_edit === false || !author))
     return (
-      <Page title={value.name} crumbs={[{ label: "Talker", to: HOME }]}>
+      <Page
+        title={value.name}
+        crumbs={[{ label: "Talker", to: HOME }]}
+        actions={
+          value.can_edit && (
+            <LinkButton to={`${HOME}/${conversationId}/talks`}>
+              <History size={14} aria-hidden />
+              {t("journal")}
+            </LinkButton>
+          )
+        }
+      >
         <Card title={t("talk")} collapseKey="talker.read">
           <p className="whitespace-pre-wrap break-words text-sm">{value.goal}</p>
           <ul className="list-disc pl-5 text-sm">

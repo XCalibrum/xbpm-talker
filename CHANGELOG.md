@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 (2026-12-31)
+
+- Bez prawa do zmiany rozmów nie ma przycisków edycji, udostępniania i usuwania, a bez prawa administratora
+  serwera przycisków instalowania modeli. Wcześniej odmowa pojawiała się dopiero po kliknięciu.
+
 ## 0.3.0 (2026-12-31)
 
 - W menu Talker stoi pod MCP, obok pozostałych dodatków.

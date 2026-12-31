@@ -54,7 +54,7 @@ export function ConversationList() {
               title={c.name}
               subtitle={`${t(`language_${c.language}`)} · ${t("fields_count").replace("{count}", c.fields)}`}
               action={
-                c.can_edit ? (
+                c.can_edit && can("talker.manage") ? (
                   <TileActions
                     editTo={`${HOME}/${c.id}`}
                     name={c.name}

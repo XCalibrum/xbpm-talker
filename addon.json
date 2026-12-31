@@ -1,7 +1,7 @@
 {
   "id": "talker",
   "name": "Talker",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "api_version": 1,
   "module": "talker_addon",
   "public": true,

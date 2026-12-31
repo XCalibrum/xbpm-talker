@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Dziennik rozmów: lista ze stronami i podwidok jednej rozmowy (transkrypcja, pola, procesy). */
-import { api, humanMessage, ui, useLocale } from "@xbpm/sdk";
+import { api, humanMessage, ui, useCurrentUser, useLocale } from "@xbpm/sdk";
 import { MessagesSquare, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -51,6 +51,7 @@ export function TalkList() {
 }
 
 export function TalkDetail() {
+  const author = useCurrentUser().can("talker.manage");
   const t = useTexts();
   const when = useWhen();
   const navigate = useNavigate();
@@ -80,7 +81,7 @@ export function TalkDetail() {
       title={data ? when(data.started) : t("journal")}
       crumbs={[{ label: "Talker", to: HOME }, { label: t("journal"), to: back }]}
       actions={
-        data && (
+        data && author && (
           <Button variant="ghost" aria-label={t("delete")} title={t("delete")} onClick={() => setAsking(true)}>
             <Trash2 size={14} aria-hidden />
           </Button>

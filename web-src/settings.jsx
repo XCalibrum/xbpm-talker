@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Ustawienia → Dodatki → Talker: modele, Piper, reżyser i limity. Tryb OpenAI jest na razie ukryty. */
-import { api, humanMessage, t as hostText, ui } from "@xbpm/sdk";
+import { api, humanMessage, t as hostText, ui, useCurrentUser } from "@xbpm/sdk";
 import { Download, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Captioned, Preview } from "./common";
@@ -17,6 +17,8 @@ function Components({ items, onChange, onError }) {
   const t = useTexts();
   const { Button, ConfirmDialog, ProgressIndicator } = ui;
   const [removing, setRemoving] = useState(null);
+  // instalowanie to uruchamianie obcego kodu na serwerze: tylko administrator serwera
+  const admin = useCurrentUser().can("server.execute");
   const call = async (path, method) => {
     onError(null);
     try {
@@ -36,7 +38,7 @@ function Components({ items, onChange, onError }) {
                 {t(`component_${c.id}`)} · {c.remote && `${t("on_speech_server")} · `}{c.installing ? t("installing") : c.installed ? t("installed") : `${t("download")} ${c.download_mb} MB`}
               </p>
             </div>
-            {c.installed && c.remote ? null : c.installed ? (
+            {!admin || (c.installed && c.remote) ? null : c.installed ? (
               <Button variant="ghost" aria-label={`${t("delete")}: ${c.label}`} onClick={() => setRemoving(c)}>
                 <Trash2 size={14} aria-hidden />
               </Button>
