@@ -156,6 +156,24 @@ class Piper(_Body):
         return self
 
 
+class SpeechServer(_Body):
+    """Serwer mowy w sieci dla Supertonic i Parakeet. Pusty adres: działają na serwerze XBPM."""
+
+    url: str = Field("", max_length=300)
+    credential_id: str = Field("", max_length=64)
+
+    @model_validator(mode="after")
+    def _address(self) -> SpeechServer:
+        self.url = self.url.strip().rstrip("/")
+        if self.url:
+            parts = urlsplit(self.url)
+            if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+                raise ValueError("Adres serwera mowy to np. http://serwer:8765, bez loginu i hasła.")
+            if parts.query or parts.fragment:
+                raise ValueError("Adres serwera mowy nie może mieć parametrów.")
+        return self
+
+
 class Director(_Body):
     """Wykonawca i model reżysera rozmowy. Puste: model z AI poola systemowego."""
 
@@ -171,6 +189,7 @@ class Settings(_Body):
     hour_style: Literal["oficjalnie", "potocznie"] = "oficjalnie"
     openai: OpenAi = Field(default_factory=OpenAi)
     piper: Piper = Field(default_factory=Piper)
+    speech: SpeechServer = Field(default_factory=SpeechServer)
     director: Director = Field(default_factory=Director)
     limits: Limits = Field(default_factory=lambda: Limits(**DEFAULT_LIMITS))
 

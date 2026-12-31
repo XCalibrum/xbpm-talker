@@ -117,7 +117,7 @@ class Talk:
 
     def problems(self, conversation: dict[str, Any]) -> list[str]:
         """Czego brakuje, żeby dało się rozmawiać: ``recognition`` albo ``voice``."""
-        found = [] if self.speech.installed("parakeet") else ["recognition"]
+        found = [] if self.speech.available("parakeet") else ["recognition"]
         if not self.speech.ready(self.voice(conversation), self.settings().piper.model_dump()):
             found.append("voice")
         return found

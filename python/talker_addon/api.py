@@ -52,7 +52,8 @@ def create_router(host: Any) -> APIRouter:
     router.store = store  # type: ignore[attr-defined]
     session = Depends(host.db_session)
     user = Depends(host.current_user)
-    author = Depends(host.require("process.manage"))
+    viewer = Depends(host.require("talker.view"))
+    author = Depends(host.require("talker.manage"))
     manage = Depends(host.require("settings.manage"))
     server_admin = Depends(host.admin)
     talk = Talk(host, store, speech)
@@ -65,6 +66,13 @@ def create_router(host: Any) -> APIRouter:
 
     def settings() -> Settings:
         return Settings.model_validate(store.settings())
+
+    async def server_token() -> str:
+        credential = settings().speech.credential_id
+        return str(await host.api_key(credential)) if credential else ""
+
+    speech.server_url = lambda: settings().speech.url
+    speech.server_token = server_token
 
     def view(actor: Any, ident: str) -> dict[str, Any]:
         row = store.conversation(ident)
@@ -131,7 +139,7 @@ def create_router(host: Any) -> APIRouter:
         limit: int = Query(20, ge=1, le=1000),
         offset: int = Query(0, ge=0),
         editable: bool = False,
-        actor: Any = user,
+        actor: Any = viewer,
     ) -> dict[str, Any]:
         needle = q.strip().casefold()
         found = [
@@ -160,7 +168,7 @@ def create_router(host: Any) -> APIRouter:
         return public(actor, view(actor, ident))
 
     @router.get("/conversations/{ident}")
-    async def detail(ident: str, actor: Any = user) -> dict[str, Any]:
+    async def detail(ident: str, actor: Any = viewer) -> dict[str, Any]:
         return public(actor, view(actor, ident))
 
     @router.put("/conversations/{ident}")
@@ -186,7 +194,7 @@ def create_router(host: Any) -> APIRouter:
         return public(actor, view(actor, ident))
 
     @router.delete("/conversations/{ident}", status_code=204)
-    async def delete(ident: str, actor: Any = user, s: AsyncSession = session) -> None:
+    async def delete(ident: str, actor: Any = author, s: AsyncSession = session) -> None:
         row = edit(actor, ident)
         host.record_audit(s, "conversation_delete", ident, {"name": row["name"]}, actor_id=actor.user_id)
         if hasattr(host, "guest_forget"):
@@ -243,7 +251,7 @@ def create_router(host: Any) -> APIRouter:
     # ------------------------------------------------------------ głos
 
     @router.get("/options")
-    async def options(_: Any = user) -> dict[str, Any]:
+    async def options(_: Any = viewer) -> dict[str, Any]:
         """To, czego potrzebuje edytor rozmowy: wartości domyślne i głosy."""
         current = settings()
         piper = current.piper.model_dump()
@@ -258,14 +266,14 @@ def create_router(host: Any) -> APIRouter:
         }
 
     @router.post("/spoken")
-    async def read_as(body: SpokenIn, _: Any = user) -> dict[str, str]:
+    async def read_as(body: SpokenIn, _: Any = viewer) -> dict[str, str]:
         """Jak agent przeczyta tekst: liczby, daty i kwoty słownie."""
         return {"text": spoken(body.text, settings().hour_style, body.language)}
 
     @router.post("/preview")
     async def preview(body: PreviewIn, actor: Any = user) -> dict[str, str]:
         # synteza obciąża serwer: tylko dla autorów rozmów i osób od ustawień
-        if not (actor.can("process.manage") or actor.can("settings.manage")):
+        if not (actor.can("talker.manage") or actor.can("settings.manage")):
             raise host.error("Odsłuch jest dla autorów rozmów.", 403)
         current = settings()
         read, audio = await speech.say(
@@ -291,7 +299,8 @@ def create_router(host: Any) -> APIRouter:
         return {
             **current.model_dump(),
             "credential_name": await credential_name(s, actor, current.openai.credential_id),
-            "components": speech.status(),
+            "speech_credential_name": await credential_name(s, actor, current.speech.credential_id),
+            "components": await speech.overview(),
             "voices": [{"id": v, "label": voice_label(v)} for v in VOICES],
             "counts": {"supertonic": SUPERTONIC_VOICES, "piper": len(PIPER_VOICES)},
             "data_dir": str(host.data_dir),
@@ -306,12 +315,21 @@ def create_router(host: Any) -> APIRouter:
         credential = body.openai.credential_id
         if credential and credential != settings().openai.credential_id:
             await host.check_api_credential(s, actor, credential)
+        # także przy zmianie samego adresu: token poszedłby pod nowy adres
+        if body.speech.credential_id and body.speech != settings().speech:
+            await host.check_api_credential(s, actor, body.speech.credential_id)
         store.save_settings(body.model_dump())
         host.record_audit(
             s,
             "settings_update",
             "settings",
-            {"mode": body.mode, "piper_url": body.piper.url, "credential_id": credential},
+            {
+                "mode": body.mode,
+                "piper_url": body.piper.url,
+                "credential_id": credential,
+                "speech_url": body.speech.url,
+                "speech_credential_id": body.speech.credential_id,
+            },
             actor_id=actor.user_id,
         )
         await s.commit()
@@ -338,14 +356,14 @@ def create_router(host: Any) -> APIRouter:
         await speech.install(component)
         host.record_audit(s, "component_install", component, {}, actor_id=actor.user_id)
         await s.commit()
-        return {"components": speech.status()}
+        return {"components": await speech.overview()}
 
     @router.delete("/components/{component}")
     async def remove(component: str, actor: Any = server_admin, s: AsyncSession = session) -> dict[str, Any]:
         await speech.remove(component)
         host.record_audit(s, "component_remove", component, {}, actor_id=actor.user_id)
         await s.commit()
-        return {"components": speech.status()}
+        return {"components": await speech.overview()}
 
     @router.post("/piper/check")
     async def check_piper(_: Any = manage) -> dict[str, Any]:
@@ -364,7 +382,8 @@ def create_router(host: Any) -> APIRouter:
         return [r["id"] for r in store.conversations() if r["id"].startswith(prefix)]
 
     async def credential_usage(_s: AsyncSession, credential_id: str) -> list[str]:
-        return ["Talker: ustawienia"] if settings().openai.credential_id == credential_id else []
+        used = (settings().openai.credential_id, settings().speech.credential_id)
+        return ["Talker: ustawienia"] if credential_id in used else []
 
     async def uninstall(s: AsyncSession, _actor: Any) -> None:
         for service in await host.triggers(s):

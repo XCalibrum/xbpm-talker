@@ -233,12 +233,13 @@ class Journal:
 def routes(router: APIRouter, journal: Journal) -> None:
     host = journal.host
     session = Depends(host.db_session)
-    user = Depends(host.current_user)
+    viewer = Depends(host.require("talker.view"))
+    author = Depends(host.require("talker.manage"))
     manage = Depends(host.require("trigger.manage"))
 
     @router.get("/conversations/{ident}/talks")
     async def talks(
-        ident: str, limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0), actor: Any = user
+        ident: str, limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0), actor: Any = viewer
     ) -> dict[str, Any]:
         conversation = journal.editable(actor, ident)
         journal.tidy(conversation)
@@ -251,7 +252,7 @@ def routes(router: APIRouter, journal: Journal) -> None:
         }
 
     @router.get("/conversations/{ident}/talks/{talk_id}")
-    async def talk_detail(ident: str, talk_id: str, actor: Any = user, s: AsyncSession = session) -> dict[str, Any]:
+    async def talk_detail(ident: str, talk_id: str, actor: Any = viewer, s: AsyncSession = session) -> dict[str, Any]:
         conversation = journal.editable(actor, ident)
         found = journal.store.talk(ident, talk_id)
         if found is None:
@@ -259,7 +260,7 @@ def routes(router: APIRouter, journal: Journal) -> None:
         return {"name": conversation["name"], **await journal.detail(s, conversation, found)}
 
     @router.delete("/conversations/{ident}/talks/{talk_id}", status_code=204)
-    async def talk_delete(ident: str, talk_id: str, actor: Any = user, s: AsyncSession = session) -> None:
+    async def talk_delete(ident: str, talk_id: str, actor: Any = author, s: AsyncSession = session) -> None:
         journal.editable(actor, ident)
         if not journal.store.delete_talk(ident, talk_id):
             raise host.error("Nie ma takiego wpisu w dzienniku.", 404)

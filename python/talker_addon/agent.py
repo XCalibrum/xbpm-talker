@@ -58,7 +58,7 @@ def _schema(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
 
 def agent_tools(host: Any, store: Store, journal: Journal) -> dict[str, Any]:
     def trusted(call: Any) -> None:
-        call.actor.require("process.manage")
+        call.actor.require("talker.manage")
         if call.foreign:
             raise host.error("Przebieg czytał dane spoza firmy, więc rozmowę zmieni człowiek.", 403)
 
@@ -77,7 +77,7 @@ def agent_tools(host: Any, store: Store, journal: Journal) -> dict[str, Any]:
         return row
 
     async def conversations(call: Any, args: dict[str, Any]) -> dict[str, Any]:
-        call.actor.require("process.manage")
+        call.actor.require("talker.manage")
         needle = str(args.get("q") or "").strip().casefold()
         found = [
             {"id": r["id"], "name": r["name"], "language": r.get("language", "pl"), "has_link": store.has_link(r["id"])}

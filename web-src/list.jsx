@@ -26,7 +26,7 @@ export function ConversationList() {
     <Page
       title="Talker"
       actions={
-        can("process.manage") && (
+        can("talker.manage") && (
           <LinkButton to={`${HOME}/new`} variant="primary">
             <Plus size={14} aria-hidden />
             {t("add")}

@@ -245,6 +245,13 @@ async def test_other_people_see_only_what_is_shared(
 
     monkeypatch.setattr(deps.sessions, "authenticate", as_other)
     await login(True)
+    # samo udostępnienie nie wystarcza: bez talker.view dodatek jest zamknięty
+    assert (await client.get("/api/x/talker/conversations")).status_code == 403
+    await login(False)
+    role = await client.post("/api/roles", json={"name": "Podgląd rozmów", "permissions": ["talker.view"]})
+    assert role.status_code == 201, role.text
+    await client.put(f"/api/users/{other}/roles", json={"roles": ["auditor", role.json()["role"]]})
+    await login(True)
     assert (await client.get("/api/x/talker/conversations")).json()["total"] == 0
     assert (await client.get(f"/api/x/talker/conversations/{ident}")).status_code == 404
     for method, path, body in (

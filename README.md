@@ -39,7 +39,7 @@ conversation are set by a person, and the agent does not change a conversation w
 
 ## Privacy
 
-Recordings are not stored. The guest's voice stays on the XBPM server and the transcript is read by the director
+Recordings are not stored. The guest's voice stays on the XBPM server (or goes to your speech server) and the transcript is read by the director
 model (it may run at an external provider, which the page says before the start). The transcript stays in the add-on
 database for the configured number of days. The browser microphone needs https or localhost.
 

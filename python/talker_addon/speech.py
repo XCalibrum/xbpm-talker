@@ -9,6 +9,9 @@
 Wszystko trafia do katalogu danych dodatku. Bez Internetu: paczki ``*.whl`` w ``offline/wheels`` i archiwum modelu
 w ``offline``.
 
+Supertonic i Parakeet mogą zamiast tego działać na serwerze mowy w sieci (katalog ``server`` w xbpm-voice): XBPM
+pośredniczy, token serwera mowy nie wychodzi poza XBPM.
+
 Do syntezy prowadzi tylko ``Speech.say``, a ono zawsze najpierw zapisuje liczby słowami.
 """
 
@@ -19,6 +22,7 @@ import atexit
 import hashlib
 import importlib
 import io
+import json
 import logging
 import os
 import shutil
@@ -26,7 +30,7 @@ import subprocess
 import sys
 import tarfile
 import wave
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +64,8 @@ COMPONENTS = {
 }
 PIPER_PORT = 5710
 MAX_AUDIO = 25 * 1024 * 1024
+#: składniki, które działają też na serwerze mowy
+REMOTE = ("supertonic", "parakeet")
 
 
 def _fail(code: str, message: str, status: int = 422) -> DomainError:
@@ -97,6 +103,14 @@ def _use(site: Path) -> None:
     if str(site) not in sys.path:
         sys.path.append(str(site))  # na końcu: biblioteki aplikacji mają pierwszeństwo
         importlib.invalidate_caches()
+
+
+def _reason(data: bytes) -> str:
+    """Komunikat serwera mowy, a gdy go nie ma, ogólny."""
+    try:
+        return str(json.loads(data)["error"]["message"])[:300]
+    except (ValueError, KeyError, TypeError):
+        return "Serwer mowy zwrócił błąd."
 
 
 def wav_bytes(samples: Any, rate: int) -> bytes:
@@ -182,6 +196,10 @@ def wav_frames(data: bytes) -> bytes:
     return frames
 
 
+async def _no_token() -> str:
+    return ""
+
+
 class Speech:
     def __init__(
         self,
@@ -193,6 +211,10 @@ class Speech:
         load_parakeet: Callable[[Path, Path], Recognizer] = _load_parakeet,
     ) -> None:
         self.root = root
+        #: adres serwera mowy (pusty: wszystko na serwerze XBPM) i token do niego, ustawia ``api``
+        self.server_url: Callable[[], str] = lambda: ""
+        self.server_token: Callable[[], Awaitable[str]] = _no_token
+        self.transport: httpx.AsyncBaseTransport | None = None  # testy
         self.offline = root / "offline"
         self.voices_dir = root / "piper-voices"
         self._pip = pip
@@ -214,6 +236,13 @@ class Speech:
 
     def installed(self, component: str) -> bool:
         return (self.root / f"{component}.installed").is_file()
+
+    def remote(self, component: str) -> bool:
+        return component in REMOTE and bool(self.server_url())
+
+    def available(self, component: str) -> bool:
+        """Czy da się z niego korzystać. Serwera mowy nie odpytujemy przy każdej stronie: o braku powie błąd."""
+        return self.remote(component) or self.installed(component)
 
     def installing(self, component: str) -> bool:
         job = self._jobs.get(component)
@@ -238,8 +267,61 @@ class Speech:
         if self.installing(component):
             raise _fail("busy", "Instalacja jeszcze trwa.", 409)
 
+    async def _call(self, method: str, path: str, *, timeout: float, **kwargs: Any) -> httpx.Response:
+        """Żądanie do serwera mowy."""
+        token = await self.server_token()
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        headers.update(kwargs.pop("headers", {}))
+        url = self.server_url().rstrip("/") + path
+        try:
+            async with httpx.AsyncClient(
+                timeout=timeout, trust_env=False, follow_redirects=False, transport=self.transport
+            ) as client:
+                async with client.stream(method, url, headers=headers, **kwargs) as response:
+                    data = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        data += chunk
+                        if len(data) > MAX_AUDIO:
+                            raise _fail("server", "Serwer mowy zwrócił za dużo danych.", 502)
+        except httpx.HTTPError:
+            log.warning("Serwer mowy nie odpowiada", exc_info=True)
+            raise _fail("server", "Serwer mowy nie odpowiada.", 502) from None
+        if response.status_code == 401:  # nie przekazujemy 401: przeglądarka wylogowałaby użytkownika
+            raise _fail("server_auth", "Serwer mowy odrzucił token.", 502)
+        if response.status_code == 404:
+            raise _fail("server", "Serwer mowy jest za stary albo adres jest zły. Zbuduj jego obraz na nowo.", 502)
+        if not response.is_success:
+            raise _fail("server", _reason(bytes(data)), 502)
+        return httpx.Response(response.status_code, content=bytes(data))
+
+    async def _remote_state(self, component: str) -> dict[str, Any]:
+        try:
+            found = (await self._call("GET", "/tts" if component == "supertonic" else "/status", timeout=5)).json()
+            return {
+                "installed": bool(found["installed"]),
+                "installing": bool(found["installing"]),
+                "error": str(found.get("error") or ""),
+            }
+        except DomainError as exc:
+            return {"installed": False, "installing": False, "error": exc.message}
+        except (ValueError, KeyError, TypeError):
+            return {"installed": False, "installing": False, "error": "Serwer mowy zwrócił błąd."}
+
+    async def overview(self) -> list[dict[str, Any]]:
+        """``status`` ze stanem z serwera mowy, gdy jest ustawiony."""
+        return [
+            {**item, **await self._remote_state(item["id"]), "remote": True}
+            if self.remote(item["id"])
+            else {**item, "remote": False}
+            for item in self.status()
+        ]
+
     async def install(self, component: str) -> None:
         """W tle, postęp pokazuje ``status``."""
+        if self.remote(component):
+            path = "/tts/install" if component == "supertonic" else "/install?model=parakeet"
+            await self._call("POST", path, timeout=120)
+            return
         self._known(component)
         self._errors.pop(component, None)
         self._jobs[component] = asyncio.create_task(self._run(component))
@@ -320,6 +402,8 @@ class Speech:
 
     async def remove(self, component: str) -> None:
         """Kasuje model i głosy. Biblioteki zostają: załadowanych plików nie da się usunąć (Windows)."""
+        if self.remote(component):  # z modeli serwera mowy korzysta też dyktowanie
+            raise _fail("server", "Modeli na serwerze mowy nie usuwa się z Talkera.", 409)
         self._known(component)
         async with self._lock:
             (self.root / f"{component}.installed").unlink(missing_ok=True)
@@ -442,7 +526,7 @@ class Speech:
     def ready(self, voice: str, piper: dict[str, str]) -> bool:
         if voice.startswith("piper:"):
             return self.installed("piper") or (piper.get("source") == "server" and bool(piper.get("url")))
-        return self.installed("supertonic")
+        return self.available("supertonic")
 
     def _speak(self, text: str, voice: int, speed: float, language: str) -> bytes:
         if self._supertonic is None:
@@ -463,6 +547,12 @@ class Speech:
         kind, name = voice.split(":", 1)
         if kind == "piper":
             return read, await self._piper(read, name, speed, piper)
+        if self.remote("supertonic"):
+            body = {"text": read, "voice": int(name), "speed": speed, "language": language}
+            audio = (await self._call("POST", "/tts/speak", json=body, timeout=60)).content
+            if not audio.startswith(b"RIFF"):
+                raise _fail("server", "Serwer mowy nie zwrócił nagrania WAV.", 502)
+            return read, audio
         if not self.installed("supertonic"):
             raise _fail("missing", "Supertonic nie jest zainstalowany. Zrób to w Ustawieniach, zakładka Dodatki.", 409)
         async with self._lock:  # jeden model w pamięci, nagrania po kolei
@@ -477,9 +567,22 @@ class Speech:
 
     async def hear(self, audio: bytes, language: str) -> str:
         """Tekst z nagrania. Nagranie żyje tylko w pamięci, nie trafia na dysk."""
-        if not self.installed("parakeet"):
+        if not self.available("parakeet"):
             raise _fail("missing", "Rozpoznawanie mowy nie jest zainstalowane.", 409)
         frames = wav_frames(audio)
+        if self.remote("parakeet"):
+            response = await self._call(
+                "POST",
+                "/transcribe",
+                params={"language": language},
+                content=audio,
+                headers={"Content-Type": "audio/wav"},
+                timeout=90,
+            )
+            try:
+                return str(response.json()["text"]).strip()
+            except (ValueError, KeyError, TypeError):
+                raise _fail("server", "Serwer mowy zwrócił błąd.", 502) from None
         async with self._ear:
             text = await asyncio.to_thread(self._hear, frames, language)
         return text.strip()

@@ -43,7 +43,7 @@ Wymaga XBPM z dodatkami w wersji 0.11.0 lub nowszej dla gości z kodem.
 
 ## Prywatność
 
-Nagrania nie są zapisywane. Głos gościa zostaje na serwerze XBPM, a tekst rozmowy czyta model reżysera
+Nagrania nie są zapisywane. Głos gościa zostaje na serwerze XBPM (albo trafia na Twój serwer mowy), a tekst rozmowy czyta model reżysera
 (może działać u zewnętrznego dostawcy, co strona mówi przed startem). Zapis rozmowy jest w bazie dodatku przez
 tyle dni, ile ustawiono. Mikrofon w przeglądarce wymaga https albo localhost.
 

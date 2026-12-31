@@ -8,7 +8,8 @@ import { useTexts } from "./texts";
 
 const RUNTIMES = ["claude-cli", "copilot-cli", "cursor-cli", "openai-compatible"];
 const LIMITS = ["max_minutes", "max_parallel", "starts_per_hour", "minutes_per_day", "keep_days"];
-const KEYS = ["mode", "voice", "hour_style", "openai", "piper", "director", "limits"];
+const KEYS = ["mode", "voice", "hour_style", "openai", "piper", "speech", "director", "limits"];
+const CREDENTIALS = { path: "/x/talker/credential-options", toItem: (c) => ({ id: c.id, label: c.name }) };
 
 const editable = (data) => Object.fromEntries(KEYS.map((k) => [k, data[k]]));
 
@@ -32,10 +33,10 @@ function Components({ items, onChange, onError }) {
             <div className="min-w-0">
               <p className="break-words text-sm font-medium">{c.label}</p>
               <p className="text-xs text-muted">
-                {t(`component_${c.id}`)} · {c.installing ? t("installing") : c.installed ? t("installed") : `${t("download")} ${c.download_mb} MB`}
+                {t(`component_${c.id}`)} · {c.remote && `${t("on_speech_server")} · `}{c.installing ? t("installing") : c.installed ? t("installed") : `${t("download")} ${c.download_mb} MB`}
               </p>
             </div>
-            {c.installed ? (
+            {c.installed && c.remote ? null : c.installed ? (
               <Button variant="ghost" aria-label={`${t("delete")}: ${c.label}`} onClick={() => setRemoving(c)}>
                 <Trash2 size={14} aria-hidden />
               </Button>
@@ -67,7 +68,7 @@ function Components({ items, onChange, onError }) {
 
 export function Settings() {
   const t = useTexts();
-  const { Alert, Button, Card, ChoiceField, InputField, ModelField, ProgressIndicator, Segmented, Switch } = ui;
+  const { Alert, Button, Card, ChoiceField, InputField, ModelField, PickerChoiceField, ProgressIndicator, Segmented, Switch } = ui;
   const [saved, setSaved] = useState(null);
   const [value, setValue] = useState(null);
   const [error, setError] = useState(null);
@@ -127,13 +128,27 @@ export function Settings() {
   const components = (ids) => (
     <Components items={saved.components.filter((c) => ids.includes(c.id))} onError={setError} onChange={(next) => setSaved((s) => ({ ...s, components: next }))} />
   );
-  const { piper, director, limits } = value;
+  const { piper, speech, director, limits } = value;
 
   return (
     <div className="space-y-3">
       {error && <Alert>{error}</Alert>}
       <Card title={t("local_section")} info={t("offline_info").replace("{dir}", saved.data_dir)} collapseKey="talker.settings.local">
         <div className="space-y-4">
+          <InputField label={t("speech_url")} info={t("speech_url_info")} type="url" placeholder="http://serwer:8765" value={speech.url} onChange={(url) => set({ speech: { ...speech, url } })} />
+          {speech.url && (
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <PickerChoiceField modalOnly label={t("speech_token")} source={CREDENTIALS} value={speech.credential_id || null} currentLabel={saved.speech_credential_name || undefined} onChange={(id) => set({ speech: { ...speech, credential_id: id ?? "" } })} empty={<p className="text-sm text-muted">{t("speech_token_none")}</p>} />
+              </div>
+              {speech.credential_id && (
+                <Button variant="ghost" onClick={() => set({ speech: { ...speech, credential_id: "" } })}>
+                  {t("speech_token_clear")}
+                </Button>
+              )}
+            </div>
+          )}
+          {speech.url !== saved.speech.url && <p className="text-xs text-muted">{t("save_first")}</p>}
           {components(["supertonic", "parakeet"])}
           <Captioned text={t("voice_default")}>
 <ChoiceField label={t("voice_default")} modal value={value.voice} onChange={(voice) => set({ voice })} choices={saved.voices.map((v) => ({ value: v.id, label: v.label }))} />
