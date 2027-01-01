@@ -43,7 +43,7 @@ def texts(conversation: dict[str, Any]) -> dict[str, tuple[str, int]]:
     }
     for name, layout in (page.get("screens") or {}).items():
         found[f"intro:{name}"] = (layout.get("intro", ""), 4000)
-    for key, limit in (("end_button", 60), ("farewell", 300), ("again_button", 60)):
+    for key, limit in (("end_button", 60), ("farewell", 300), ("again_button", 60), ("off_title", 120), ("off_text", 600)):
         found[key] = (page.get(key, ""), limit)
     for section in sections_of(page):
         found[f"section:{option_key(section['title'])}"] = (section["title"], 80)
@@ -87,7 +87,8 @@ def localized(conversation: dict[str, Any], translated: dict[str, str]) -> dict[
     else:
         page["title"] = ready.get("name", "")
     page["intro"] = ready.get("intro", page["intro"])
-    for key in ("start_label", "notice", "data_note", "consent", "hint", "end_button", "farewell", "again_button"):
+    words = ("start_label", "notice", "data_note", "consent", "hint", "end_button", "farewell", "again_button")
+    for key in (*words, "off_title", "off_text"):
         page[key] = ready.get(key, page.get(key, ""))
     for name, layout in (page.get("screens") or {}).items():
         layout["intro"] = ready.get(f"intro:{name}", layout.get("intro", ""))

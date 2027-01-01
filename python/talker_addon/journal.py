@@ -156,8 +156,9 @@ class Journal:
         return {"language": "pl", **row}
 
     async def stream(self, source: dict[str, Any]) -> AsyncIterator[dict[str, Any] | None]:
-        await self.listener(source)
-        yield None
+        conversation = await self.listener(source)
+        down = await self.talking.outage(conversation)
+        yield self.state_of(down)
         while True:
             conversation = await self.listener(source)
             self.tidy(conversation)
@@ -166,7 +167,16 @@ class Journal:
                     yield {**event(conversation, talk), "_dedupe": talk["id"]}
                 # tu jesteśmy dopiero, gdy XBPM zapisał zdarzenie: po restarcie nic nie ginie
                 self.store.mark_delivered(source["id"], talk["id"])
+            # po przekazaniu zakończonych: awaria serwera mowy nie zatrzymuje tego, co już ustalono
+            shown, down = down, await self.talking.outage(conversation)
+            if down != shown:
+                yield self.state_of(down)
             await asyncio.sleep(POLL_SECONDS)
+
+    @staticmethod
+    def state_of(down: str) -> dict[str, Any] | None:
+        """Dla XBPM: ``None`` to działająca usługa, ``_waiting`` to usługa, która czeka, z powodem."""
+        return {"_waiting": f"Rozmowy są niedostępne. {down}"} if down else None
 
     async def services(self, s: AsyncSession, conversation_id: str) -> list[dict[str, Any]]:
         return [t for t in await self.host.triggers(s) if t["config"]["source"]["conversation_id"] == conversation_id]

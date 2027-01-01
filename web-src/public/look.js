@@ -12,6 +12,7 @@ export const LOOK = {
   notice: "", data_note: "", consent: "", hint: "",
   order: BLOCKS, hidden: [], sections: [], screens: {},
   end_button: "", farewell: "", again_button: "",
+  off_title: "", off_text: "",
 };
 
 /** Ikony Lucide (ISC), ścieżki w polu 24 x 24. */

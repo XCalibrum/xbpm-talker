@@ -111,6 +111,9 @@ class Page(_Body):
     end_button: str = Field("", max_length=60)
     farewell: str = Field("", max_length=300)
     again_button: str = Field("", max_length=60)
+    #: widok, gdy rozmawiać się nie da (np. serwer mowy nie odpowiada), puste: domyślne w języku gościa
+    off_title: str = Field("", max_length=120)
+    off_text: str = Field("", max_length=600)
 
     @field_validator("order")
     @classmethod

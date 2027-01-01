@@ -9,6 +9,8 @@ import { CSS } from "./style";
 import { TEXTS } from "./texts";
 
 const IDLE_END_MS = 90_000;
+/** co tyle strona sama sprawdza, czy rozmowa jest już dostępna */
+const RECHECK_MS = 30_000;
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -58,6 +60,7 @@ export function mount(element, { api, token, locale, embedded = false, session =
   let info = null;
   let talk = null; // trwająca rozmowa
   let gone = false;
+  let recheck = null; // czekanie na powrót niedostępnej rozmowy
 
   // sesja gościa tylko w tej karcie przeglądarki, jak w formularzach XBPM
   const sessionKey = `xbpm.guest.${session || token}`;
@@ -246,6 +249,42 @@ export function mount(element, { api, token, locale, embedded = false, session =
     screen(info ? heading() : null, alert(text), ...more);
   }
 
+  /** Nie da się teraz rozmawiać (np. serwer mowy nie odpowiada). Teksty autora albo domyślne. */
+  function off() {
+    clearTimeout(recheck);
+    const retry = el("button", { type: "button", onclick: () => load() }, t("retry"));
+    screen(
+      heading(),
+      el(
+        "section",
+        { class: "tk-card tk-center", role: "status" },
+        el("div", { class: "tk-orb", "data-state": "ended", "aria-hidden": "true" }, face(look(), 40)),
+        el("h2", {}, look().off_title || t("off_title")),
+        el("p", { class: "tk-intro" }, look().off_text || t("off_text")),
+        retry,
+      ),
+    );
+    // po cichu, bez „Wczytuję”: ekran zmienia się dopiero, gdy rozmowa wróci
+    const check = async () => {
+      const found = await json("").catch(() => null);
+      if (gone) return;
+      if (found && found.available !== false) return load();
+      recheck = setTimeout(check, RECHECK_MS);
+    };
+    recheck = setTimeout(check, RECHECK_MS);
+  }
+
+  /** Błąd w trakcie rozmowy: gdy rozmowa przestała być dostępna, kończy ją i pokazuje to. */
+  async function wentOff(current) {
+    const found = await json("").catch(() => null);
+    if (talk !== current || found?.available !== false) return false;
+    release(current);
+    talk = null;
+    info = found;
+    off();
+    return true;
+  }
+
   // ------------------------------------------------------------ rozmowa
 
   async function microphone() {
@@ -360,7 +399,8 @@ export function mount(element, { api, token, locale, embedded = false, session =
       release(current);
       talk = null;
       if (e.status === 401 && info.access === "guest") return expired();
-      intro(t(e.status === 429 ? "limit" : e.status === 409 ? "unavailable" : e.status === 404 ? "missing" : e.status === 401 ? "login" : "offline"));
+      if (e.status === 409) return load();
+      intro(t(e.status === 429 ? "limit" : e.status === 404 ? "missing" : e.status === 401 ? "login" : "offline"));
     }
   }
 
@@ -433,6 +473,7 @@ export function mount(element, { api, token, locale, embedded = false, session =
       } catch (e) {
         if (stale()) return;
         if (e.status === 410) break;
+        if (e.status === 502 && (await wentOff(current))) return;
       }
       if (stale()) return;
       next = index + 1 < sentences.length ? load(index + 1) : null;
@@ -524,8 +565,10 @@ export function mount(element, { api, token, locale, embedded = false, session =
     }
   }
 
-  function lost(current, error) {
+  async function lost(current, error) {
     if (talk !== current || current.over) return;
+    if (error.status >= 500 && (await wentOff(current))) return;
+    if (talk !== current) return;
     if (error.status === 401 && info.access === "guest") {
       release(current);
       talk = null;
@@ -580,6 +623,7 @@ export function mount(element, { api, token, locale, embedded = false, session =
   // ------------------------------------------------------------ start strony
 
   async function load(problem = "") {
+    clearTimeout(recheck);
     screen(el("p", { class: "tk-muted", role: "status" }, t("loading")));
     try {
       info = await json("");
@@ -590,8 +634,8 @@ export function mount(element, { api, token, locale, embedded = false, session =
         info = await json("");
       }
       content.lang = info.language;
+      if (info.available === false) return off();
       if (info.needs_guest) return gate(typeof problem === "string" ? problem : "");
-      if (!info.available) return message(t("unavailable"));
       intro();
     } catch (e) {
       info = null;
@@ -624,6 +668,7 @@ export function mount(element, { api, token, locale, embedded = false, session =
 
   return () => {
     gone = true;
+    clearTimeout(recheck);
     leave();
     window.removeEventListener("pagehide", leave);
     window.removeEventListener("keydown", escape);

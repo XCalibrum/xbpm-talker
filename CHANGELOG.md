@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (2027-01-01)
+
+- Gdy serwer mowy (albo własny serwer Pipera) nie odpowiada, usługi wyzwalające „Rozmowa” pokazują stan „Czeka” z
+  powodem. Rozmowy zakończone wcześniej nadal trafiają do procesów.
+- Strona rozmowy (z linku i w klocku na stronach XBPM) pokazuje wtedy widok niedostępności i sama wraca do rozmowy,
+  gdy serwer znów działa. Tytuł i treść widoku ustawia się w rozmowie, z tłumaczeniami.
+
 ## 0.3.1 (2026-12-31)
 
 - Bez prawa do zmiany rozmów nie ma przycisków edycji, udostępniania i usuwania, a bez prawa administratora

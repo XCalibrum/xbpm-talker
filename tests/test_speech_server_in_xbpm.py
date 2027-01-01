@@ -19,6 +19,10 @@ import pytest
 
 pytest.importorskip("modules.addons", reason="test działa tylko w środowisku XBPM")
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_talk_in_xbpm import setup  # noqa: E402
+
 VOICE = Path(__file__).resolve().parents[2] / "xbpm-voice"
 PACKAGE = Path(__file__).resolve().parents[1] / "dist" / "xbpm-talker.zip"
 
@@ -114,3 +118,39 @@ async def test_speech_server(client: Any, settings: Any, tmp_path: Path) -> None
 
     # po wyczyszczeniu adresu znów serwer XBPM
     assert (await save("")).json()["components"][0]["remote"] is False
+
+
+async def test_speech_server_down(client: Any, settings: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    """Serwer mowy milknie: strona mówi, że rozmowa jest niedostępna, usługa czeka, a potem wszystko wraca."""
+    _, ident, token = await setup(client, settings, tmp_path, page={"title": "Wizyta", "off_title": "Przerwa"})
+    router = client._transport.app.state.addons.load("talker").router
+    up = True
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if not up:
+            raise httpx.ConnectError("brak", request=request)
+        return httpx.Response(200, json={"installed": True, "installing": False})
+
+    router.speech.transport = httpx.MockTransport(answer)
+    router.speech.server_url = lambda: "http://speech:8765"
+    router.speech.health_seconds = 0
+    monkeypatch.setattr(sys.modules["talker_addon.journal"], "POLL_SECONDS", 0.01)
+
+    base = f"/api/public-x/talker/{token}"
+    owner = router.store.conversation(ident)["owner_id"]
+    source = {"id": "s", "since": 0, "conversation_id": ident, "interrupted": False, "by": owner}
+    events = router.trigger_stream(source)
+    assert await anext(events) is None
+    assert (await client.get(base)).json()["available"] is True
+
+    up = False
+    info = (await client.get(base)).json()
+    assert info["available"] is False and info["look"]["off_title"] == "Przerwa"
+    assert (await client.post(f"{base}/start", json={"consent": True})).status_code == 409
+    assert (await client.get(f"/api/x/talker/conversations/{ident}")).json()["problems"] == ["server"]
+    assert "nie odpowiada" in (await anext(events))["_waiting"]
+
+    up = True
+    assert await anext(events) is None
+    assert (await client.get(base)).json()["available"] is True
+    await events.aclose()

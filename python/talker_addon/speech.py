@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import wave
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -66,6 +67,8 @@ COMPONENTS = {
 }
 PIPER_PORT = 5710
 MAX_AUDIO = 25 * 1024 * 1024
+#: tyle sekund pamiętamy, czy serwer mowy odpowiada (strona i usługi wyzwalające pytają często)
+HEALTH_SECONDS = 10.0
 #: składniki, które działają też na serwerze mowy
 REMOTE = ("supertonic", "parakeet")
 
@@ -217,6 +220,9 @@ class Speech:
         self.server_url: Callable[[], str] = lambda: ""
         self.server_token: Callable[[], Awaitable[str]] = _no_token
         self.transport: httpx.AsyncBaseTransport | None = None  # testy
+        self.health_seconds = HEALTH_SECONDS
+        self._health: dict[tuple[str, ...], tuple[float, str]] = {}
+        self._health_lock = asyncio.Lock()
         self.offline = root / "offline"
         self.voices_dir = root / "piper-voices"
         self._pip = pip
@@ -286,6 +292,7 @@ class Speech:
                         if len(data) > MAX_AUDIO:
                             raise _fail("server", "Serwer mowy zwrócił za dużo danych.", 502)
         except httpx.HTTPError:
+            self._health.clear()  # następne pytanie o stan sprawdzi serwer od nowa
             log.warning("Serwer mowy nie odpowiada", exc_info=True)
             raise _fail("server", "Serwer mowy nie odpowiada.", 502) from None
         if response.status_code == 401:  # nie przekazujemy 401: przeglądarka wylogowałaby użytkownika
@@ -418,6 +425,36 @@ class Speech:
             folder = self.voices_dir if component == "piper" else self.root / component
             await asyncio.to_thread(shutil.rmtree, folder, True)
 
+    # ------------------------------------------------------------ czy serwery odpowiadają
+
+    async def down(self, voice: str, piper: dict[str, str]) -> str:
+        """Dlaczego nie da się teraz rozmawiać tym głosem, bo zawiódł serwer w sieci. Pusty, gdy jest dobrze.
+        Silników na serwerze XBPM nie odpytujemy: działają w jego procesie."""
+        needed = ["parakeet"] if self.remote("parakeet") else []
+        address = ""
+        if voice.startswith("piper:"):
+            if piper.get("source") == "server":
+                address = piper.get("url", "").rstrip("/")
+        elif self.remote("supertonic"):
+            needed.append("supertonic")
+        if not needed and not address:
+            return ""
+        key = (self.server_url(), address, *needed)
+        async with self._health_lock:  # wiele stron naraz to jedno zapytanie do serwera
+            checked = self._health.get(key)
+            if checked and time.monotonic() - checked[0] < self.health_seconds:
+                return checked[1]
+            reason = ""
+            for component in needed:
+                state = await self._remote_state(component)
+                if not state["installed"]:
+                    reason = state["error"] or "Serwer mowy nie ma zainstalowanego modelu."
+                    break
+            if not reason and address and await self._responds(address) is None:
+                reason = "Serwer Pipera nie odpowiada."
+            self._health[key] = (time.monotonic(), reason)
+            return reason
+
     # ------------------------------------------------------------ serwer Pipera
 
     @property
@@ -517,6 +554,7 @@ class Speech:
                                 raise _fail("piper", "Serwer Pipera zwrócił za duże nagranie.", 502)
                         break
         except httpx.HTTPError:
+            self._health.clear()
             log.warning("Serwer Pipera nie odpowiada", exc_info=True)
             raise _fail("piper", "Serwer Pipera nie odpowiada pod tym adresem.", 502) from None
         if not audio.startswith(b"RIFF"):

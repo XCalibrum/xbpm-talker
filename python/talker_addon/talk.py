@@ -122,6 +122,15 @@ class Talk:
             found.append("voice")
         return found
 
+    async def outage(self, conversation: dict[str, Any], language: str = "") -> str:
+        """Powód, dla którego rozmowa jest teraz niedostępna (braki w instalacji albo serwer mowy), albo pusty."""
+        language = language or conversation["language"]
+        voice = self.voice(conversation, language)
+        piper = self.settings().piper.model_dump()
+        if not self.speech.available("parakeet") or not self.speech.ready(voice, piper):
+            return "Brakuje rozpoznawania mowy albo głosu."
+        return await self.speech.down(voice, piper)
+
     def conversation(self, token: str) -> dict[str, Any]:
         row = self.store.by_token(token)
         if row is None:
@@ -156,6 +165,7 @@ class Talk:
     async def info(self, conversation: dict[str, Any]) -> dict[str, Any]:
         """Tylko to, co gość ma zobaczyć: bez celu, zakazów, stylu, wskazówek i procesów."""
         language = conversation.get("guest_language") or conversation["language"]
+        available = not await self.outage(conversation, language)
         conversation = await self.localized(conversation, language)
         page = conversation["page"]
         if conversation.get("locked"):
@@ -168,6 +178,7 @@ class Talk:
                 "title": page["title"] or conversation["name"],
                 "look": Page.model_validate(page).look(),
                 "can_send": conversation.get("can_send", False),
+                "available": available,
             }
         limits = self.limits(conversation)
         visitor = conversation.get("visitor")
@@ -184,7 +195,7 @@ class Talk:
             ],
             "max_seconds": limits["max_minutes"] * 60,
             "keep_days": limits["keep_days"],
-            "available": not self.problems(conversation),
+            "available": available,
         }
 
     # ------------------------------------------------------------ rozmowa
@@ -233,7 +244,7 @@ class Talk:
         return "\n".join(kept) or director.phrase(language, "cannot"), True
 
     async def start(self, conversation: dict[str, Any], address: str) -> dict[str, Any]:
-        if self.problems(conversation):
+        if await self.outage(conversation, conversation.get("guest_language") or ""):
             raise self.fail("Rozmowa jest chwilowo niedostępna.", 409)
         async with self.host.session() as s:
             if await self.host.principal(s, conversation["owner_id"]) is None:

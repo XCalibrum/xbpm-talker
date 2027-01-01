@@ -10,6 +10,7 @@ import { TextList } from "./lists";
 import { LookEditor } from "./look";
 import { LOOK } from "./public/look";
 import { Processes } from "./processes";
+import { TEXTS } from "./public/texts";
 import { useTexts } from "./texts";
 
 const LIMITS = ["max_minutes", "max_parallel", "starts_per_hour", "minutes_per_day", "keep_days"];
@@ -197,6 +198,13 @@ export function ConversationEditor() {
 
       <Card title={t("page")} collapseKey="talker.form.page">
         <LookEditor value={value} onChange={set} translate={translate} from={from} limits={options.limits} />
+      </Card>
+
+      <Card title={t("off_section")} info={t("off_info")} collapseKey="talker.form.off">
+        <div className="space-y-4">
+          <InputField translateRef={translate("off_title")} translateFrom={from} label={t("off_title")} placeholder={(TEXTS[value.language] ?? TEXTS.pl).off_title} maxLength={120} value={value.page.off_title ?? ""} onChange={(off_title) => set({ page: { ...value.page, off_title } })} />
+          <TextArea translateRef={translate("off_text")} translateFrom={from} label={t("off_text")} info={t("off_text_info")} rows={3} value={value.page.off_text ?? ""} onChange={(off_text) => set({ page: { ...value.page, off_text } })} />
+        </div>
       </Card>
 
       <Card title={t("processes")} info={t("processes_info")} collapseKey="talker.form.processes">

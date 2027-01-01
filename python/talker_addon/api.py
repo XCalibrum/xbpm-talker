@@ -175,7 +175,11 @@ def create_router(host: Any) -> APIRouter:
 
     @router.get("/conversations/{ident}")
     async def detail(ident: str, actor: Any = viewer, s: AsyncSession = session) -> dict[str, Any]:
-        return {**public(actor, view(actor, ident)), "pages": await pages_with(s, ident, actor)}
+        row = view(actor, ident)
+        found = public(actor, row)
+        if found.get("problems") == [] and await talk.outage({"language": "pl", **row}):
+            found["problems"] = ["server"]
+        return {**found, "pages": await pages_with(s, ident, actor)}
 
     @router.put("/conversations/{ident}")
     async def change(
