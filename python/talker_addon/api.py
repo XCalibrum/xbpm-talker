@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from talker_addon import agent, journal
 from talker_addon.languages import option_key, sections_of, texts
 from talker_addon.model import Access, ConversationIn, Settings
+from talker_addon.read_aloud import ReadAloud
 from talker_addon.speech import PIPER_VOICES, SUPERTONIC_VOICES, VOICES, Speech
 from talker_addon.spoken import spoken
 from talker_addon.store import Store
@@ -73,6 +74,7 @@ def create_router(host: Any) -> APIRouter:
 
     speech.server_url = lambda: settings().speech.url
     speech.server_token = server_token
+    router.read_aloud = ReadAloud(speech, settings)  # type: ignore[attr-defined]
 
     def view(actor: Any, ident: str) -> dict[str, Any]:
         row = store.conversation(ident)

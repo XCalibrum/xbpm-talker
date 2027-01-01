@@ -427,10 +427,11 @@ class Speech:
 
     # ------------------------------------------------------------ czy serwery odpowiadają
 
-    async def down(self, voice: str, piper: dict[str, str]) -> str:
+    async def down(self, voice: str, piper: dict[str, str], *, hearing: bool = True) -> str:
         """Dlaczego nie da się teraz rozmawiać tym głosem, bo zawiódł serwer w sieci. Pusty, gdy jest dobrze.
-        Silników na serwerze XBPM nie odpytujemy: działają w jego procesie."""
-        needed = ["parakeet"] if self.remote("parakeet") else []
+        Silników na serwerze XBPM nie odpytujemy: działają w jego procesie. Bez ``hearing`` (sam odsłuch) nie
+        liczy się rozpoznawanie mowy."""
+        needed = ["parakeet"] if hearing and self.remote("parakeet") else []
         address = ""
         if voice.startswith("piper:"):
             if piper.get("source") == "server":

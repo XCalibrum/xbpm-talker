@@ -24,6 +24,8 @@ Dodatek do XBPM: rozmowy głosowe z agentem. W budowie.
   gościa wstawia serwer. Każdy proces ma własny czas czekania i komunikat na wypadek, gdy nie zdąży albo się nie uda.
 - Przed końcem serwer sam czyta ustalenia i czeka na potwierdzenie. Strażnik przerywa próby obejścia zasad.
 - Reżyser może działać na własnym serwerze modelu: [docs/model-server.md](docs/model-server.md).
+- Odsłuch w przewodnikach XBPM: krok „Prezentuj” może czytać swój dymek głosem z ustawień Talkera. Gdy serwer mowy nie
+  odpowiada, ikony nie ma. Wymaga XBPM z przewodnikami (moduł `guides`) 0.5.0.
 - Reżyser rozmowy wypełnia pola i dopytuje. Nie ma narzędzi ani danych firmy, a każdą wartość sprawdza serwer.
 - Limity po stronie serwera: długość rozmowy, rozmów naraz, startów z adresu, minut na dobę.
 - Wszystko, co agent czyta na głos, jest zapisywane słownie (po polsku z odmianą, po angielsku): liczby, daty,

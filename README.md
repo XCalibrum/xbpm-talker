@@ -13,6 +13,8 @@ Add-on for XBPM: voice conversations with an agent. Work in progress.
 - Conversation page from a link: consent, read only form, live captions, turn taking with the option to interrupt
   the agent, end at any time. The link and access are set in the trigger service. The link works for anyone who has it or only for signed in users, optionally also
   through the XBPM bridge.
+- Listening in XBPM guides: a “Present” step can offer to read its bubble aloud with the voice from the Talker settings.
+  The icon is hidden when the speech server does not respond. Needs XBPM with the `guides` module 0.5.0.
 - A conversation director fills the fields and asks follow up questions. It has no tools and no company data, and
   the server checks every value.
 - Server side limits: conversation length, conversations at once, starts per address, minutes per day.

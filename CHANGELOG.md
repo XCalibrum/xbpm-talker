@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (2027-01-01)
+
+- Odsłuch w przewodnikach XBPM: w kroku „Prezentuj” można włączyć możliwość odsłuchu, a w dymku pojawia się ikona.
+  Czyta głos z ustawień Talkera (po polsku i angielsku). Gdy serwer mowy nie odpowiada, ikony nie ma. Wymaga XBPM z
+  przewodnikami 0.5.0.
+
 ## 0.4.0 (2027-01-01)
 
 - Gdy serwer mowy (albo własny serwer Pipera) nie odpowiada, usługi wyzwalające „Rozmowa” pokazują stan „Czeka” z
